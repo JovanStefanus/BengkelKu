@@ -1,3 +1,6 @@
 node_modules/
-data/
+/data/
 .env
+.commandcode/
+%SCRATCH%/
+example\ ui/

@@ -6,6 +6,25 @@ const { notify, ownerOf } = require('../notify');
 
 router.use(requireRole('admin'));
 
+// Pendapatan per bulan, enam bulan terakhir termasuk bulan berjalan (bulan kosong = 0).
+// Jasa = invoice lunas, sparepart = pesanan marketplace, dipisah agar grafik bisa menumpuk.
+function pendapatanBulanan(bulan = 6) {
+  const rows = db.prepare(
+    `WITH bulan(n) AS (
+       SELECT 0 UNION ALL SELECT 1 UNION ALL SELECT 2
+       UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5
+     )
+     SELECT strftime('%Y-%m', date('now', 'start of month', '-' || n || ' months')) AS kunci,
+            (SELECT COALESCE(SUM(total),0) FROM invoice
+              WHERE status_pembayaran = 'Lunas'
+                AND strftime('%Y-%m', tanggal) = strftime('%Y-%m', date('now', 'start of month', '-' || n || ' months'))) AS servis,
+            (SELECT COALESCE(SUM(total),0) FROM pesanan_sparepart
+              WHERE strftime('%Y-%m', tanggal) = strftime('%Y-%m', date('now', 'start of month', '-' || n || ' months'))) AS sparepart
+       FROM bulan ORDER BY kunci`
+  ).all();
+  return rows.map((r) => ({ bulan: r.kunci, servis: r.servis, sparepart: r.sparepart }));
+}
+
 router.get('/stats', (req, res) => {
   const one = (sql) => db.prepare(sql).get();
   res.json({
@@ -17,6 +36,7 @@ router.get('/stats', (req, res) => {
     booking_selesai: one("SELECT COUNT(*) AS n FROM booking WHERE status = 'Selesai'").n,
     pendapatan_servis: one("SELECT COALESCE(SUM(total),0) AS t FROM invoice WHERE status_pembayaran = 'Lunas'").t,
     pendapatan_sparepart: one('SELECT COALESCE(SUM(total),0) AS t FROM pesanan_sparepart').t,
+    pendapatan_bulanan: pendapatanBulanan(),
     top_bengkel: db.prepare(
       `SELECT b.id, b.nama, COUNT(bk.id) AS jml_booking, (SELECT ROUND(AVG(skor),1) FROM rating r WHERE r.id_bengkel = b.id) AS rating
        FROM bengkel b LEFT JOIN booking bk ON bk.id_bengkel = b.id WHERE b.status = 'Aktif'

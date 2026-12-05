@@ -3,7 +3,11 @@ const os = require('os'), path = require('path'), fs = require('fs');
 process.env.DB_PATH = path.join(os.tmpdir(), `bengkelku-feat-${Date.now()}.db`);
 process.env.LOGIN_RATE_MAX = '1000';
 process.env.APP_URL = 'https://bengkelku.example';
-delete process.env.NODE_ENV;
+// Kunci nilai ini sebelum server dimuat agar `.env` lokal (mis. ADMIN_PASSWORD khusus)
+// tidak membuat tes gagal. process.loadEnvFile tidak menimpa env yang sudah ada.
+process.env.ADMIN_EMAIL = 'admin@bengkelku.id';
+process.env.ADMIN_PASSWORD = 'admin12345';
+process.env.NODE_ENV = 'test';
 
 const app = require('../server');
 const db = require('../src/db');
@@ -77,13 +81,14 @@ function session(base) {
   console.log('Kendaraan saya');
   const kv = (await budi2.get('/api/customer/kendaraan')).data.items;
   check('daftar kendaraan', kv.length === 2);
-  check('tambah kendaraan', (await budi2.post('/api/customer/kendaraan', { jenis: 'Mobil', merk: 'Toyota Yaris', no_polisi: 'd 7777 yy', tahun: 2018 })).status === 201);
+  check('tambah kendaraan (merk + tipe)', (await budi2.post('/api/customer/kendaraan', { jenis: 'Mobil', merk: 'Toyota', tipe: 'Yaris', no_polisi: 'd 7777 yy', tahun: 2018 })).status === 201);
   check('no. polisi ganda -> 409', (await budi2.post('/api/customer/kendaraan', { jenis: 'Mobil', merk: 'Yaris', no_polisi: 'D 7777 YY' })).status === 409);
   check('data kendaraan tidak lengkap -> 400', (await budi2.post('/api/customer/kendaraan', { jenis: 'Pesawat', merk: 'X', no_polisi: 'Z' })).status === 400);
   const semua = (await budi2.get('/api/customer/kendaraan')).data.items;
   const baru = semua.find((k) => k.no_polisi === 'D 7777 YY');
   const adaRiwayat = semua.find((k) => k.no_polisi === 'D 3311 XYZ');
   check('no. polisi disimpan huruf besar', !!baru);
+  check('merk & tipe tersimpan terpisah', baru.merk === 'Toyota' && baru.tipe === 'Yaris');
   check('kendaraan dengan riwayat booking tidak bisa dihapus (409)', (await budi2.del(`/api/customer/kendaraan/${adaRiwayat.id}`)).status === 409);
   const rina = (await login('rina@example.com', 'customer', 'passwordBaru1')).s;
   check('tidak bisa menghapus kendaraan milik orang lain (404)', (await rina.del(`/api/customer/kendaraan/${baru.id}`)).status === 404);
@@ -108,12 +113,13 @@ function session(base) {
   await mitra1.post(`/api/booking/${id}/terima`, { id_mekanik: mRudi.id });
   check('booking diterima -> customer & mekanik diberi tahu', (await unread(budi2)) === custBefore + 1 && (await unread(rudi)) === rudiBefore + 1);
   check('notifikasi mekanik mengarah ke tugas', (await list(rudi)).items[0].link === '#/mekanik/tugas');
-  await rudi.post(`/api/booking/${id}/mulai`);
+  await rudi.post(`/api/booking/${id}/pengecekan`, { items: [{ nama: 'Oli Mesin', status: 'Harus Diganti', estimasi_biaya: 500000 }] });
+  await budi2.post(`/api/booking/${id}/setujui`);
   await rudi.post(`/api/booking/${id}/selesai`);
   const mitraSebelumInvoice = await unread(mitra1);
   await mitra1.post(`/api/booking/${id}/invoice`);
   const judulCust = (await list(budi2)).items.map((n) => n.judul);
-  check('customer menerima: diterima, dimulai, selesai, invoice', ['Booking diterima', 'Servis dimulai', 'Servis selesai', 'Invoice tersedia'].every((j) => judulCust.includes(j)), judulCust.join('|'));
+  check('customer menerima: pengecekan, selesai, invoice', ['Hasil pengecekan siap', 'Servis selesai', 'Invoice tersedia'].every((j) => judulCust.includes(j)), judulCust.join('|'));
   check('mitra diberi tahu servis selesai (siap invoice)', (await list(mitra1)).items.some((n) => n.judul === 'Servis selesai'));
   await budi2.post(`/api/booking/${id}/bayar`, { metode: 'QRIS' });
   check('customer bayar -> mitra diberi tahu', (await list(mitra1)).items[0].judul === 'Pembayaran diterima' && (await unread(mitra1)) > mitraSebelumInvoice);
@@ -170,7 +176,10 @@ function session(base) {
   check('dev_token tidak dikirim ke klien', prodLike.status === 200 && prodLike.data.dev_token === undefined);
   process.env.SEED_DEMO = 'true';
 
-  server.close();
+  // Tunggu server berhenti dan tutup koneksi SQLite sebelum menghapus file sementara
+  // (di Windows file yang masih terbuka tidak bisa dihapus -> EPERM).
+  await new Promise((resolve) => server.close(resolve));
+  try { db.close(); } catch { /* sudah tertutup */ }
   for (const f of [process.env.DB_PATH, process.env.DB_PATH + '-wal', process.env.DB_PATH + '-shm']) fs.rmSync(f, { force: true });
   console.log(`\n${passed} lulus, ${failed} gagal`);
   process.exit(failed ? 1 : 0);

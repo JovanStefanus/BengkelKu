@@ -2,6 +2,8 @@ import { post } from './api.js';
 import { pickerMap } from './map.js';
 import { state } from './state.js';
 import { html, raw, toHtml, actions, toast, formData, getPosition, ctx } from './ui.js';
+import { icon } from './icons.js';
+import { publicHeader } from './shell.js';
 
 const ROLES = [
   ['customer', 'Customer', 'Cari bengkel, booking servis & beli sparepart'],
@@ -10,22 +12,29 @@ const ROLES = [
   ['admin', 'Admin Platform', 'Kelola seluruh mitra & marketplace'],
 ];
 const REGISTERABLE = ['customer', 'mitra'];
-const DEMO = [
-  ['Customer', 'budi@example.com', 'password123', 'customer'],
-  ['Mitra Bengkel', 'mitra1@example.com', 'password123', 'mitra'],
-  ['Mekanik', 'rudi@bengkelku.id', 'password123', 'mekanik'],
-  ['Admin Platform', 'admin@bengkelku.id', 'admin12345', 'admin'],
+const DEMO_PASSWORD = 'password123';
+// Email akun demo. Passwordnya tidak ditulis di sini: admin memakai ADMIN_PASSWORD dari .env,
+// jadi nilainya diambil dari /api/config saat mode demo aktif.
+const DEMO_EMAILS = [
+  ['Customer', 'budi@example.com', 'customer'],
+  ['Mitra Bengkel', 'mitra1@example.com', 'mitra'],
+  ['Mekanik', 'rudi@bengkelku.id', 'mekanik'],
+  ['Admin Platform', 'admin@bengkelku.id', 'admin'],
 ];
 
-const side = html`
-  <aside class="auth-side">
-    <div>
-      <span class="brand"><span class="logo">🔧</span> BengkelKu</span>
-      <h1>Temukan bengkel terdekat,<br>servis tanpa antre.</h1>
-      <p>Marketplace bengkel motor & mobil: booking servis, pantau progres, dan beli sparepart dalam satu tempat.</p>
-    </div>
-    <ul><li>📍 Cari bengkel dalam radius 5–10 km</li><li>🔧 Mekanik ditugaskan langsung oleh bengkel</li><li>🛒 Marketplace sparepart lintas bengkel</li></ul>
-  </aside>`;
+function demoRows(role) {
+  const fromServer = (state.cfg?.demoAccounts || []);
+  return DEMO_EMAILS
+    .filter(([, , r]) => r === role)
+    .map(([label, email, r]) => {
+      const server = fromServer.find((a) => a.role === r);
+      const pass = server ? server.password : DEMO_PASSWORD;
+      return { label, email: server ? server.email : email, pass };
+    });
+}
+
+// Referensi: halaman auth memakai header publik, lalu kartu formulir di tengah.
+const authShell = (content) => html`${publicHeader('')}<main id="konten" class="auth-main" tabindex="-1">${content}</main>`;
 
 const roleCards = (selected, only) => html`
   <div class="roles" role="radiogroup" aria-label="Pilih peran">
@@ -39,46 +48,65 @@ function loginHint(role) {
   return '';
 }
 
-export function login(role = 'customer') {
-  return html`
-  <div class="auth">${side}
-    <div class="auth-main"><div class="auth-box">
-      <h2>Masuk ke BengkelKu</h2>
-      <p class="muted">Pilih peran Anda, lalu masukkan email & password.</p>
-      <form data-submit="login" novalidate>
-        ${roleCards(role)}
-        <p class="hint" id="roleHint" ${loginHint(role) ? '' : raw('hidden')}>${loginHint(role)}</p>
-        <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" required>
-        <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
-        <p class="forgot"><a href="#/lupa">Lupa password?</a></p>
-        <button class="primary block" type="submit">Masuk</button>
-      </form>
-      <p class="switch" id="regLink" ${REGISTERABLE.includes(role) ? '' : raw('hidden')}>Belum punya akun? <a href="#/register">Daftar sekarang</a></p>
-      ${state.cfg.demo ? html`
-      <details class="demo"><summary>Akun demo (klik untuk mengisi otomatis)</summary>
-        <table><tbody>${DEMO.map(([l, e, p, r]) => html`<tr><td>${l}</td><td><button type="button" data-action="fillDemo" data-email="${e}" data-pass="${p}" data-role="${r}">${e}</button></td></tr>`)}</tbody></table>
-        <p class="muted">Password akun demo selain admin: password123</p>
-      </details>` : ''}
-    </div></div>
+// Tab Masuk / Daftar seperti pada referensi: keduanya halaman terpisah, tab menandai yang aktif.
+function authTabs(active, role) {
+  return html`<div class="auth-tabs" role="tablist">
+    <a class="auth-tab${active === 'login' ? ' active' : ''}" role="tab" aria-selected="${active === 'login'}" href="#/login/${role}">${icon('user', 17)} Masuk</a>
+    ${REGISTERABLE.includes(role)
+      ? html`<a class="auth-tab${active === 'register' ? ' active' : ''}" role="tab" aria-selected="${active === 'register'}" href="#/register/${role}">${icon('userplus', 17)} Daftar</a>`
+      : html`<span class="auth-tab disabled" aria-disabled="true">${icon('userplus', 17)} Daftar</span>`}
   </div>`;
 }
 
+function demoBox(role) {
+  if (!state.cfg?.demo) return '';
+  const rows = demoRows(role);
+  if (!rows.length) return '';
+  return html`<details class="demo"><summary>Akun demo (klik untuk mengisi otomatis)</summary>
+    <table><tbody>${rows.map((r) => html`<tr><td>${r.label}</td><td><button type="button" data-action="fillDemo" data-email="${r.email}" data-pass="${r.pass}">${r.email}</button></td></tr>`)}</tbody></table>
+    <p class="muted">Password: ${rows[0].pass}</p>
+  </details>`;
+}
+
+export function login(role = 'customer') {
+  const current = ROLES.some(([k]) => k === role) ? role : 'customer';
+  const others = ROLES.filter(([k]) => k !== current);
+  const hint = loginHint(current);
+  return authShell(html`<div class="auth-box">
+      <h2>Selamat datang di MachineCare</h2>
+      <p class="auth-sub">Masuk atau buat akun untuk mulai service kendaraan Anda.</p>
+      ${authTabs('login', current)}
+      <form data-submit="login" novalidate>
+        <input type="hidden" name="role" value="${current}">
+        ${hint ? html`<p class="hint">${hint}</p>` : ''}
+        <label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" placeholder="Masukan email anda" required>
+        <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" placeholder="Masukan kata sandi anda" required>
+        <p class="forgot"><a href="#/lupa">Lupa password?</a></p>
+        <button class="primary block" type="submit">${icon('login', 18)} Masuk ke akun Anda</button>
+      </form>
+      <p class="switch">Belum punya akun? <a href="#/register/${REGISTERABLE.includes(current) ? current : 'customer'}">Daftar</a></p>
+      <p class="switch role-switch">Masuk sebagai ${others.map(([k, l], i) => html`${i ? ' · ' : ''}<a href="#/login/${k}">${l}</a>`)}</p>
+      ${demoBox(current)}
+    </div>`);
+}
+
 export function register(role = 'customer') {
-  return html`
-  <div class="auth">${side}
-    <div class="auth-main"><div class="auth-box">
-      <h2>Daftar akun baru</h2>
-      <p class="muted">Pendaftaran tersedia untuk Customer dan Mitra Bengkel. Akun mekanik dibuat oleh bengkel.</p>
+  const current = REGISTERABLE.includes(role) ? role : 'customer';
+  if (current === 'mitra') ctx.after.push(initRegisterMap);
+  return authShell(html`<div class="auth-box">
+      <h2>Buat akun MachineCare</h2>
+      <p class="auth-sub">Pendaftaran tersedia untuk Customer dan Mitra Bengkel. Akun mekanik dibuat oleh bengkel.</p>
+      ${authTabs('register', current)}
       <form data-submit="register" novalidate>
-        ${roleCards(role, REGISTERABLE)}
+        ${roleCards(current, REGISTERABLE)}
         <div class="grid2">
-          <div><label for="nama">Nama lengkap</label><input id="nama" name="nama" required maxlength="100" autocomplete="name"></div>
-          <div><label for="no_hp">No. HP</label><input id="no_hp" name="no_hp" inputmode="tel" maxlength="20" autocomplete="tel"></div>
+          <div><label for="nama">Nama lengkap</label><input id="nama" name="nama" required maxlength="100" autocomplete="name" placeholder="Nama sesuai identitas"></div>
+          <div><label for="no_hp">No. HP</label><input id="no_hp" name="no_hp" inputmode="tel" maxlength="20" autocomplete="tel" placeholder="08xxxxxxxxxx"></div>
         </div>
-        <label for="email">Email</label><input id="email" name="email" type="email" required autocomplete="username">
-        <label for="password">Password (min. 8 karakter)</label><input id="password" name="password" type="password" required minlength="8" autocomplete="new-password">
-        <div id="mitraFields" ${role === 'mitra' ? '' : raw('hidden')}>
-          <p class="hint">Bengkel Anda akan berstatus <b>Menunggu Persetujuan</b> sampai diverifikasi Admin Platform, baru kemudian muncul di pencarian customer.</p>
+        <label for="email">Email</label><input id="email" name="email" type="email" required autocomplete="username" placeholder="nama@email.com">
+        <label for="password">Password (min. 8 karakter)</label><input id="password" name="password" type="password" required minlength="8" autocomplete="new-password" placeholder="Minimal 8 karakter">
+        <div id="mitraFields" ${current === 'mitra' ? '' : raw('hidden')}>
+          <p class="hint">Bengkel Anda berstatus <b>Menunggu Persetujuan</b> sampai diverifikasi Admin Platform, baru kemudian muncul di pencarian customer.</p>
           <label for="bnama">Nama bengkel</label><input id="bnama" name="bnama" maxlength="100">
           <label for="balamat">Alamat bengkel</label><input id="balamat" name="balamat" maxlength="250">
           <label for="bjenis">Melayani kendaraan</label>
@@ -90,13 +118,12 @@ export function register(role = 'customer') {
             <div><label for="blat">Latitude</label><input id="blat" name="blat" inputmode="decimal" placeholder="-6.9175"></div>
             <div><label for="blng">Longitude</label><input id="blng" name="blng" inputmode="decimal" placeholder="107.6191"></div>
           </div>
-          <button class="ghost" type="button" data-action="fillBengkelLoc" style="margin-bottom:14px">📍 Isi dari lokasi saya saat ini</button>
+          <button class="ghost" type="button" data-action="fillBengkelLoc" style="margin-bottom:14px">${icon('pin', 16)} Isi dari lokasi saya saat ini</button>
         </div>
-        <button class="primary block" type="submit">Daftar</button>
+        <button class="primary block" type="submit">${icon('userplus', 18)} Buat akun</button>
       </form>
-      <p class="switch">Sudah punya akun? <a href="#/login">Masuk</a></p>
-    </div></div>
-  </div>`;
+      <p class="switch">Sudah punya akun? <a id="loginLink" href="#/login/${current}">Masuk</a></p>
+    </div>`);
 }
 
 actions.roleChange = (el) => {
@@ -105,6 +132,8 @@ actions.roleChange = (el) => {
   if (hint) { hint.textContent = loginHint(role); hint.hidden = !loginHint(role); }
   const reg = document.getElementById('regLink');
   if (reg) reg.hidden = !REGISTERABLE.includes(role);
+  const ll = document.getElementById('loginLink');
+  if (ll) ll.href = `#/login/${role}`;
   const mf = document.getElementById('mitraFields');
   if (mf) mf.hidden = role !== 'mitra';
   if (role === 'mitra') initRegisterMap();
@@ -116,8 +145,7 @@ function initRegisterMap() {
 
 actions.fillDemo = (el) => {
   const f = document.querySelector('form[data-submit="login"]');
-  f.querySelector(`input[name=role][value=${el.dataset.role}]`).checked = true;
-  actions.roleChange({ value: el.dataset.role });
+  if (!f) return;
   f.email.value = el.dataset.email;
   f.password.value = el.dataset.pass;
 };
@@ -156,34 +184,28 @@ actions.register = async (form) => {
 
 // ---- Lupa & reset password ----
 export function lupa() {
-  return html`
-  <div class="auth">${side}
-    <div class="auth-main"><div class="auth-box">
+  return authShell(html`<div class="auth-box">
       <h2>Lupa password</h2>
-      <p class="muted">Masukkan email akun Anda. Kami akan mengirim tautan untuk mengatur ulang password (berlaku 30 menit).</p>
-      <form data-submit="forgot" novalidate style="margin-top:16px">
-        <label for="email">Email</label><input id="email" name="email" type="email" required autocomplete="username">
+      <p class="auth-sub">Masukkan email akun Anda. Kami akan mengirim tautan untuk mengatur ulang password, berlaku 30 menit.</p>
+      <form data-submit="forgot" novalidate>
+        <label for="email">Email</label><input id="email" name="email" type="email" required autocomplete="username" placeholder="nama@email.com">
         <button class="primary block" type="submit">Kirim tautan reset</button>
       </form>
-      <div id="devbox" class="hint" style="margin-top:14px" hidden></div>
-      <p class="switch"><a href="#/login">← Kembali ke login</a></p>
-    </div></div>
-  </div>`;
+      <div id="devbox" class="hint" style="margin-top:16px" hidden></div>
+      <p class="switch"><a href="#/login">Kembali ke login</a></p>
+    </div>`);
 }
 export function reset(token) {
-  return html`
-  <div class="auth">${side}
-    <div class="auth-main"><div class="auth-box">
+  return authShell(html`<div class="auth-box">
       <h2>Atur ulang password</h2>
-      <p class="muted">Buat password baru untuk akun Anda.</p>
-      <form data-submit="resetPassword" data-token="${token || ''}" novalidate style="margin-top:16px">
-        <label for="np1">Password baru (min. 8 karakter)</label><input id="np1" name="password" type="password" required minlength="8" autocomplete="new-password">
-        <label for="np2">Ulangi password baru</label><input id="np2" name="ulangi" type="password" required minlength="8" autocomplete="new-password">
+      <p class="auth-sub">Buat password baru untuk akun Anda.</p>
+      <form data-submit="resetPassword" data-token="${token || ''}" novalidate>
+        <label for="np1">Password baru (min. 8 karakter)</label><input id="np1" name="password" type="password" required minlength="8" autocomplete="new-password" placeholder="Minimal 8 karakter">
+        <label for="np2">Ulangi password baru</label><input id="np2" name="ulangi" type="password" required minlength="8" autocomplete="new-password" placeholder="Ulangi password baru">
         <button class="primary block" type="submit">Simpan password baru</button>
       </form>
       <p class="switch"><a href="#/lupa">Minta tautan baru</a> · <a href="#/login">Login</a></p>
-    </div></div>
-  </div>`;
+    </div>`);
 }
 actions.forgot = async (form) => {
   const d = formData(form);

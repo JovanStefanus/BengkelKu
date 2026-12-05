@@ -40,7 +40,7 @@ router.get('/sparepart', (req, res) => {
   const q = str(req.query.q, { max: 60 });
   const kategori = str(req.query.kategori, { max: 40 });
   const rows = db.prepare(
-    `SELECT s.id, s.nama, s.kategori, s.stok, s.harga_jual, b.id AS id_bengkel, b.nama AS bengkel_nama, b.lat, b.lng
+    `SELECT s.id, s.nama, s.kategori, s.stok, s.harga_jual, s.gambar, b.id AS id_bengkel, b.nama AS bengkel_nama, b.lat, b.lng
      FROM sparepart s JOIN bengkel b ON b.id = s.id_bengkel
      WHERE s.aktif = 1 AND b.status = 'Aktif'
        AND (@q IS NULL OR s.nama LIKE @like)
@@ -67,8 +67,8 @@ router.post('/kendaraan', (req, res) => {
   const k = readKendaraan(req.body);
   if (db.prepare('SELECT 1 FROM kendaraan WHERE id_user = ? AND no_polisi = ?').get(req.user.id, k.no_polisi))
     throw new HttpError(409, 'No. polisi ini sudah terdaftar di akun Anda');
-  db.prepare('INSERT INTO kendaraan (id_user, jenis, merk, no_polisi, tahun) VALUES (?, ?, ?, ?, ?)')
-    .run(req.user.id, k.jenis, k.merk, k.no_polisi, k.tahun);
+  db.prepare('INSERT INTO kendaraan (id_user, jenis, merk, tipe, no_polisi, tahun) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(req.user.id, k.jenis, k.merk, k.tipe, k.no_polisi, k.tahun);
   res.status(201).json({ ok: true });
 });
 

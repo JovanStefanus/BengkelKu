@@ -1,0 +1,17 @@
+# Mode pengembangan untuk `docker compose up`.
+# File ini otomatis digabung dengan docker-compose.yml, jadi tidak perlu perintah tambahan.
+# Server memantau perubahan file dan restart sendiri (node --watch), kode di-bind mount
+# agar yang dibaca container adalah file di mesin Anda, bukan salinan di dalam image.
+services:
+  app:
+    command: node --watch server.js
+    environment:
+      # NODE_ENV tetap production (Sama seperti image). Yang dilonggarkan hanya flag Secure
+      # pada cookie sesi, karena uji lokal memakai http:// (termasuk saat dibuka dari ponsel
+      # lewat IP LAN). Di domain ber-HTTPS, nilai ini harus true — itu default-nya.
+      COOKIE_SECURE: "false"
+    volumes:
+      - ./public:/app/public:ro
+      - ./src:/app/src:ro
+      - ./server.js:/app/server.js:ro
+      - ./package.json:/app/package.json:ro

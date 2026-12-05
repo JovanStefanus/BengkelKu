@@ -1,4 +1,6 @@
 // Helper tampilan. Semua teks dinamis di-escape otomatis oleh html``, sehingga aman dari XSS.
+import { icon } from './icons.js';
+
 export const actions = {};          // handler untuk atribut data-action / data-submit / data-change
 export const ctx = { refresh() {}, after: [] }; // refresh diisi app.js; after = fungsi yang dijalankan setelah halaman dirender (mis. inisialisasi peta)
 
@@ -28,7 +30,7 @@ export const stars = (n) => (n ? '★'.repeat(Math.round(n)) + '☆'.repeat(5 - 
 const BADGE = {
   'Menunggu Verifikasi': 'wait', 'Menunggu Persetujuan': 'wait', 'Belum Lunas': 'wait', 'Diproses': 'wait',
   'Diterima': 'run', 'Dikerjakan': 'run', 'Siap Diambil': 'run', 'Sebagian Siap': 'run',
-  'Selesai': 'done', 'Aktif': 'done', 'Lunas': 'done',
+  'Selesai': 'done', 'Aktif': 'done', 'Lunas': 'done', 'Disetujui': 'done',
   'Ditolak': 'bad', 'Dibatalkan': 'bad',
 };
 export const badge = (s) => html`<span class="badge b-${BADGE[s] || 'wait'}">${s}</span>`;
@@ -57,16 +59,18 @@ export function skeleton() {
   </div>`;
 }
 
-export const emptyState = (icon, title, text = '') => html`<div class="empty-state">
-  <div class="es-icon" aria-hidden="true">${icon}</div><b>${title}</b>${text ? html`<p class="muted">${text}</p>` : ''}</div>`;
+export const emptyState = (iconName, title, text = '') => html`<div class="empty-state">
+  <div class="es-icon" aria-hidden="true">${icon(iconName, 22)}</div><b>${title}</b>${text ? html`<p class="muted">${text}</p>` : ''}</div>`;
 
 // Dialog aksesibel pengganti confirm()/prompt() bawaan browser.
-export function dialog({ title = '', message = '', confirmLabel = 'OK', cancelLabel = 'Batal', danger = false, input = null }) {
+// `icon` menerima SVG dari icons.js (bukan teks pengguna), jadi aman dimasukkan sebagai markup.
+export function dialog({ title = '', message = '', confirmLabel = 'OK', cancelLabel = 'Batal', danger = false, input = null, icon = '' }) {
   return new Promise((resolve) => {
     const back = document.createElement('div');
     back.className = 'modal-backdrop';
     back.innerHTML =
       `<div class="modal" role="dialog" aria-modal="true"${title ? ' aria-labelledby="modal-title"' : ''}>` +
+      (icon ? `<div class="modal-icon" aria-hidden="true">${toHtml(icon)}</div>` : '') +
       (title ? `<h3 id="modal-title">${esc(title)}</h3>` : '') +
       (message ? `<p>${esc(message)}</p>` : '') +
       (input ? `<input class="modal-input" value="${esc(input.value ?? '')}" placeholder="${esc(input.placeholder ?? '')}"${input.type === 'password' ? ' type="password"' : ''}>` : '') +
@@ -97,11 +101,11 @@ export function dialog({ title = '', message = '', confirmLabel = 'OK', cancelLa
   });
 }
 
-export const confirmDialog = (message, { title = 'Konfirmasi', confirmLabel = 'Ya, lanjutkan', cancelLabel = 'Batal', danger = false } = {}) =>
-  dialog({ title, message, confirmLabel, cancelLabel, danger }).then((r) => r.ok);
+export const confirmDialog = (message, { title = 'Konfirmasi', confirmLabel = 'Ya, lanjutkan', cancelLabel = 'Batal', danger = false, icon = '' } = {}) =>
+  dialog({ title, message, confirmLabel, cancelLabel, danger, icon }).then((r) => r.ok);
 
-export const promptDialog = (message, { title = 'Input', confirmLabel = 'Simpan', cancelLabel = 'Batal', value = '', type = 'text', placeholder = '' } = {}) =>
-  dialog({ title, message, confirmLabel, cancelLabel, input: { value, type, placeholder } }).then((r) => (r.ok ? r.value : null));
+export const promptDialog = (message, { title = 'Input', confirmLabel = 'Simpan', cancelLabel = 'Batal', value = '', type = 'text', placeholder = '', icon = '' } = {}) =>
+  dialog({ title, message, confirmLabel, cancelLabel, icon, input: { value, type, placeholder } }).then((r) => (r.ok ? r.value : null));
 
 // Tema terang/gelap: menghormati preferensi sistem, bisa ditimpa manual dan diingat.
 const THEME_KEY = 'bk_theme';

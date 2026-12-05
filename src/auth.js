@@ -2,6 +2,12 @@ const jwt = require('jsonwebtoken');
 const db = require('./db');
 
 const isProd = process.env.NODE_ENV === 'production';
+// Flag Secure pada cookie ditentukan terpisah dari NODE_ENV: di produksi selalu aktif,
+// tetapi bisa dimatikan saat uji lokal lewat http:// (mis. Docker diakses dari ponsel via IP LAN),
+// tanpa perlu menurunkan NODE_ENV (yang juga mengatur wajibnya JWT_SECRET).
+// Nilai kosong dianggap "tidak diatur", jadi mengikuti NODE_ENV.
+const cookieSecureEnv = process.env.COOKIE_SECURE;
+const COOKIE_SECURE = cookieSecureEnv ? cookieSecureEnv === 'true' : isProd;
 const SECRET = process.env.JWT_SECRET || (isProd ? null : 'dev-only-secret-ganti-di-production');
 if (!SECRET) {
   console.error('JWT_SECRET wajib diisi saat NODE_ENV=production');
@@ -14,7 +20,7 @@ const ROLE_LABEL = { customer: 'Customer', mitra: 'Mitra Bengkel', mekanik: 'Mek
 
 function issueToken(res, user) {
   const token = jwt.sign({ sub: user.id, v: user.token_version || 0 }, SECRET, { expiresIn: MAX_AGE_SEC });
-  res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: isProd, maxAge: MAX_AGE_SEC * 1000, path: '/' });
+  res.cookie(COOKIE, token, { httpOnly: true, sameSite: 'lax', secure: COOKIE_SECURE, maxAge: MAX_AGE_SEC * 1000, path: '/' });
 }
 function clearToken(res) { res.clearCookie(COOKIE, { path: '/' }); }
 

@@ -4,10 +4,14 @@ services:
     image: bengkelku:latest
     container_name: bengkelku
     restart: unless-stopped
+    # init: PID 1 kecil yang meneruskan sinyal berhenti dan membersihkan proses anak.
+    init: true
     ports:
       - "${PORT:-3000}:3000"
     environment:
-      NODE_ENV: ${NODE_ENV:-production}
+      # Dipaku "production" agar perilaku container tidak berubah mengikuti NODE_ENV di .env:
+      # JWT_SECRET tidak boleh kosong dan cookie sesi dikirim dengan flag Secure.
+      NODE_ENV: production
       PORT: 3000
       DB_PATH: /data/bengkelku.db
       # Wajib. Buat di .env: node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
@@ -16,6 +20,19 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin12345}
       SEED_DEMO: ${SEED_DEMO:-true}
       APP_URL: ${APP_URL:-http://localhost:3000}
+      # Kosong = tautan reset password ditampilkan di layar (mode demo), bukan dikirim lewat email.
+      SMTP_URL: ${SMTP_URL:-}
+      MAIL_FROM: ${MAIL_FROM:-BengkelKu <no-reply@contoh.com>}
+      LOGIN_RATE_MAX: ${LOGIN_RATE_MAX:-10}
+      RESET_RATE_MAX: ${RESET_RATE_MAX:-5}
+      # Asisten AI: kosong = fitur chat dimatikan. API key hanya ada di server.
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com}
+      AI_MODEL: ${AI_MODEL:-deepseek-chat}
+      AI_RATE_MAX: ${AI_RATE_MAX:-20}
+      # Biarkan kosong agar mengikuti NODE_ENV (true di produksi). Isi "false" hanya untuk uji http://
+      # di jaringan lokal, mis. Docker dibuka dari ponsel lewat IP LAN.
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
     volumes:
       # Data SQLite persisten: tidak hilang saat container di-restart/di-update.
       - bengkelku-data:/data
@@ -25,6 +42,11 @@ services:
       timeout: 5s
       start_period: 15s
       retries: 3
+
+# Catatan: docker-compose.override.yml otomatis digabung oleh Docker Compose dan berisi
+# mode pengembangan (node --watch + bind mount kode) supaya perubahan file langsung terbaca.
+# Untuk menjalankan konfigurasi produksi saja, abaikan file override:
+#   docker compose -f docker-compose.yml up -d --build
 
 volumes:
   bengkelku-data:

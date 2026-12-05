@@ -1,24 +1,137 @@
 import { api, post, del } from './api.js';
-import { html, actions, ctx, rupiah, tgl, badge, stars, toast, confirmDialog } from './ui.js';
+import { html, raw, actions, ctx, rupiah, tgl, badge, stars, toast, confirmDialog } from './ui.js';
+import { icon } from './icons.js';
+
+const BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const angka = (n) => Number(n || 0).toLocaleString('id-ID');
+const desimal = (n) => Number(n || 0).toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+// Ringkas nominal untuk label sumbu: 1.250.000 -> "1,25 jt", 750.000 -> "750 rb".
+function ringkasNominal(n) {
+  if (!n) return '0';
+  if (n >= 1e6) return `${(n / 1e6).toLocaleString('id-ID', { maximumFractionDigits: 2 })} jt`;
+  return `${(n / 1e3).toLocaleString('id-ID', { maximumFractionDigits: 0 })} rb`;
+}
+
+// Grafik batang bertumpuk: jasa (aksen) + sparepart (netral) per bulan.
+// Setiap bulan punya track sendiri, jadi bulan tanpa pendapatan terbaca sebagai nol, bukan rusak.
+function grafikPendapatan(rows) {
+  if (!rows.length) return raw('');
+  const W = 760, H = 268, padL = 54, padB = 30, padT = 22, padR = 8;
+  const plotW = W - padL - padR;
+  const plotH = H - padB - padT;
+  const slot = plotW / rows.length;
+  const bw = Math.min(56, slot * 0.46);
+  const totals = rows.map((r) => r.servis + r.sparepart);
+  const puncak = Math.max(...totals, 0);
+  const langkah = 250000;
+  const max = Math.max(Math.ceil(puncak / langkah) * langkah, langkah);
+  const y = (v) => padT + plotH - (v / max) * plotH;
+  const idxPuncak = totals.indexOf(Math.max(...totals));
+
+  const kisi = [0, 0.5, 1].map((f) => {
+    const gy = padT + plotH - f * plotH;
+    return `<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" class="grid"/>` +
+      `<text x="${padL - 10}" y="${gy + 4}" class="ylab" text-anchor="end">${ringkasNominal(max * f)}</text>`;
+  }).join('');
+
+  const batang = rows.map((r, i) => {
+    const cx = padL + slot * i + slot / 2;
+    const x = cx - bw / 2;
+    const track = `<rect x="${x}" y="${padT}" width="${bw}" height="${plotH}" rx="4" class="track"/>`;
+    if (!totals[i]) return track;
+    const hServis = (r.servis / max) * plotH;
+    const hPart = (r.sparepart / max) * plotH;
+    const yServis = padT + plotH - hServis;
+    const yPart = yServis - hPart;
+    const jasa = r.servis
+      ? `<rect x="${x}" y="${yServis}" width="${bw}" height="${hServis}" rx="${hPart ? 0 : 4}" class="bar-servis"/>`
+      : '';
+    const part = r.sparepart
+      ? `<rect x="${x}" y="${yPart}" width="${bw}" height="${hPart}" rx="4" class="bar-part"/>`
+      : '';
+    return `<g><title>${BULAN[Number(r.bulan.slice(5, 7)) - 1]} ${r.bulan.slice(0, 4)}: jasa ${rupiah(r.servis)}, sparepart ${rupiah(r.sparepart)}</title>${track}${jasa}${part}</g>`;
+  }).join('');
+
+  const labelBulan = rows.map((r, i) => {
+    const cx = padL + slot * i + slot / 2;
+    const aktif = i === idxPuncak && puncak > 0;
+    return `<text x="${cx}" y="${H - 8}" class="xlab${aktif ? ' is-peak' : ''}" text-anchor="middle">${BULAN[Number(r.bulan.slice(5, 7)) - 1]}</text>`;
+  }).join('');
+
+  const labelPuncak = puncak > 0
+    ? `<text x="${padL + slot * idxPuncak + slot / 2}" y="${y(puncak) - 9}" class="peak" text-anchor="middle">${ringkasNominal(puncak)}</text>`
+    : '';
+
+  const awal = rows[0] ?? { bulan: '' };
+  const akhir = rows[rows.length - 1] ?? { bulan: '' };
+  const ket = `Pendapatan per bulan ${BULAN[Number(awal.bulan.slice(5, 7)) - 1]} sampai ${BULAN[Number(akhir.bulan.slice(5, 7)) - 1]} ${akhir.bulan.slice(0, 4)}`;
+  return raw(`<svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${ket}. Nilai tertinggi ${rupiah(puncak)}." preserveAspectRatio="xMidYMid meet">${kisi}${batang}${labelPuncak}${labelBulan}</svg>`);
+}
 
 async function ringkasan() {
   const s = await api('/admin/stats');
+  const bulanan = s.pendapatan_bulanan || [];
+  const totalRentang = bulanan.reduce((t, r) => t + r.servis + r.sparepart, 0);
+  const totalJasa = bulanan.reduce((t, r) => t + r.servis, 0);
+  const totalPart = bulanan.reduce((t, r) => t + r.sparepart, 0);
+  const maxBooking = Math.max(...s.top_bengkel.map((b) => b.jml_booking), 1);
+  const akhir = bulanan[bulanan.length - 1];
+  const periode = akhir
+    ? `${BULAN[Number(akhir.bulan.slice(5, 7)) - 1]} ${akhir.bulan.slice(0, 4)}`
+    : '';
+
   return html`
-    <div class="pagehead"><div><h1>Ringkasan Platform</h1><p class="muted">Seluruh mitra bengkel dan transaksi marketplace</p></div></div>
-    ${s.bengkel_menunggu ? html`<div class="alert warn">Ada <b>${s.bengkel_menunggu}</b> pendaftaran bengkel menunggu persetujuan. <a href="#/admin/bengkel">Tinjau sekarang</a></div>` : ''}
-    <div class="stats">
-      <div class="stat"><div class="l">Bengkel aktif</div><div class="n">${s.bengkel_aktif}</div></div>
-      <div class="stat"><div class="l">Menunggu persetujuan</div><div class="n">${s.bengkel_menunggu}</div></div>
-      <div class="stat"><div class="l">Customer</div><div class="n">${s.total_customer}</div></div>
-      <div class="stat"><div class="l">Mekanik aktif</div><div class="n">${s.total_mekanik}</div></div>
+    <div class="pagehead dash-head">
+      <div><h1>Ringkasan Platform</h1><p class="muted">Seluruh mitra bengkel dan transaksi marketplace</p></div>
+      ${periode ? html`<p class="period">${periode}</p>` : ''}
     </div>
-    <div class="stats">
-      <div class="stat"><div class="l">Total booking</div><div class="n">${s.total_booking}</div><div class="l">${s.booking_selesai} selesai</div></div>
-      <div class="stat"><div class="l">Pendapatan servis (lunas)</div><div class="n">${rupiah(s.pendapatan_servis)}</div></div>
-      <div class="stat"><div class="l">Penjualan sparepart</div><div class="n">${rupiah(s.pendapatan_sparepart)}</div></div>
+
+    <div class="stats cards-mini">
+      <div class="stat"><div class="l">Bengkel aktif</div><div class="n">${angka(s.bengkel_aktif)}</div></div>
+      <div class="stat${s.bengkel_menunggu ? ' due' : ''}">
+        <div class="l">Menunggu persetujuan</div>
+        <div class="n">${angka(s.bengkel_menunggu)}</div>
+        ${s.bengkel_menunggu ? html`<a class="stat-link" href="#/admin/bengkel">Tinjau</a>` : ''}
+      </div>
+      <div class="stat"><div class="l">Customer</div><div class="n">${angka(s.total_customer)}</div></div>
+      <div class="stat"><div class="l">Mekanik aktif</div><div class="n">${angka(s.total_mekanik)}</div></div>
     </div>
-    <div class="panel tablewrap"><h2>Bengkel dengan booking terbanyak</h2><table><thead><tr><th>Bengkel</th><th>Booking</th><th>Rating</th></tr></thead><tbody>
-      ${s.top_bengkel.map((b) => html`<tr><td>${b.nama}</td><td>${b.jml_booking}</td><td><span class="stars">${stars(b.rating)}</span> ${b.rating ?? '—'}</td></tr>`)}</tbody></table></div>`;
+
+    <div class="panel chart-panel">
+      <div class="chart-head">
+        <div>
+          <h2>Pendapatan lunas</h2>
+          <p class="muted">Jasa dan sparepart, enam bulan terakhir</p>
+        </div>
+        <div class="chart-figure">
+          <span class="nf">${rupiah(totalRentang)}</span>
+          <div class="legend">
+            <span><i class="sw sw-servis"></i>Jasa ${rupiah(totalJasa)}</span>
+            <span><i class="sw sw-part"></i>Sparepart ${rupiah(totalPart)}</span>
+          </div>
+        </div>
+      </div>
+      ${grafikPendapatan(bulanan)}
+    </div>
+
+    <div class="panel">
+      <div class="chart-head">
+        <div>
+          <h2>Booking terbanyak</h2>
+          <p class="muted">${angka(s.total_booking)} booking, ${angka(s.booking_selesai)} selesai</p>
+        </div>
+        <a class="quiet-link" href="#/admin/transaksi">Lihat transaksi</a>
+      </div>
+      <ol class="toplist">
+        ${s.top_bengkel.map((b) => html`<li>
+          <span class="tl-name">${b.nama}</span>
+          <span class="tl-track"><span class="tl-fill" style="width:${Math.round((b.jml_booking / maxBooking) * 100)}%"></span></span>
+          <span class="tl-count">${angka(b.jml_booking)}</span>
+          <span class="tl-rating">${b.rating ? html`${icon('star', 13)}${desimal(b.rating)}` : html`<span class="muted">Belum ada</span>`}</span>
+        </li>`)}
+      </ol>
+    </div>`;
 }
 
 async function bengkel() {

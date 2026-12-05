@@ -15,7 +15,7 @@ function baseMap(el, center, zoom) {
 const hideBox = (el) => { const box = el.closest('.mapbox') || el; box.hidden = true; };
 
 // Peta pencarian: lokasi customer, lingkaran radius, dan penanda tiap bengkel. Klik peta = pindah lokasi.
-export function showSearchMap(el, { loc, radiusKm, items, onPick }) {
+export function showSearchMap(el, { loc, radiusKm, items, onPick, action = 'focusBengkel' }) {
   if (!el) return;
   if (!mapAvailable()) return hideBox(el);
   try {
@@ -24,13 +24,14 @@ export function showSearchMap(el, { loc, radiusKm, items, onPick }) {
     const map = baseMap(el, loc, 12);
     searchInstance = map;
     el._map = map; // pegangan untuk pengujian/debug
-    const circle = L.circle([loc.lat, loc.lng], { radius: radiusKm * 1000, color: '#c98f12', weight: 2, fillColor: '#f5b731', fillOpacity: 0.1 }).addTo(map);
-    L.circleMarker([loc.lat, loc.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#2a56c6', fillOpacity: 1 }).addTo(map).bindTooltip('Lokasi Anda');
+    const circle = L.circle([loc.lat, loc.lng], { radius: radiusKm * 1000, color: '#b4161b', weight: 2, fillColor: '#b4161b', fillOpacity: 0.07 }).addTo(map);
+    L.circleMarker([loc.lat, loc.lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#2c5cc5', fillOpacity: 1 }).addTo(map).bindTooltip('Lokasi Anda');
     items.forEach((b) => {
-      L.marker([b.lat, b.lng], { title: b.nama, alt: b.nama }).addTo(map).bindPopup(
-        `<b>${esc(b.nama)}</b><br>${b.jarak_km} km · ★ ${b.rating ?? '–'}<br>` +
-        `<button type="button" data-action="focusBengkel" data-id="${b.id}">Lihat &amp; booking</button>`
-      );
+      L.circleMarker([b.lat, b.lng], { radius: 8, color: '#fff', weight: 2.5, fillColor: '#b4161b', fillOpacity: 1 })
+        .addTo(map).bindTooltip(b.nama).bindPopup(
+          `<b>${esc(b.nama)}</b><br>${b.jarak_km ?? '–'} km · ★ ${b.rating ?? '–'}<br>` +
+          `<button type="button" data-action="${action}" data-id="${b.id}">Lihat &amp; booking</button>`
+        );
     });
     map.fitBounds(circle.getBounds(), { padding: [16, 16] });
     map.on('click', (e) => onPick(e.latlng));

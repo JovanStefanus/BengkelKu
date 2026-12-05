@@ -3,9 +3,14 @@ const os = require('os'), path = require('path'), fs = require('fs');
 const tmp = path.join(os.tmpdir(), `bengkelku-test-${Date.now()}.db`);
 process.env.DB_PATH = tmp;
 process.env.LOGIN_RATE_MAX = '1000';
-delete process.env.NODE_ENV;
+// Kunci nilai ini sebelum server dimuat agar `.env` lokal (mis. ADMIN_PASSWORD khusus)
+// tidak membuat tes gagal. process.loadEnvFile tidak menimpa env yang sudah ada.
+process.env.ADMIN_EMAIL = 'admin@bengkelku.id';
+process.env.ADMIN_PASSWORD = 'admin12345';
+process.env.NODE_ENV = 'test';
 
 const app = require('../server');
+const db = require('../src/db');
 let passed = 0, failed = 0;
 
 function session(base) {
@@ -88,7 +93,17 @@ function check(name, cond, extra = '') {
   check('menerima dua kali -> 409', (await mitra1.post(`/api/booking/${bid}/terima`, { id_mekanik: mRudi.id })).status === 409);
 
   check('mekanik lain tidak melihat tugas ini', (await sari.post(`/api/booking/${bid}/mulai`)).status === 404);
-  check('mekanik mulai kerja', (await rudi.post(`/api/booking/${bid}/mulai`)).data.item.status === 'Dikerjakan');
+  check('mulai sebelum pengecekan -> 409', (await rudi.post(`/api/booking/${bid}/mulai`)).status === 409);
+  const cek1 = await rudi.post(`/api/booking/${bid}/pengecekan`, {
+    catatan_teknis: 'Kondisi umum baik.', items: [{ nama: 'Oli Mesin', kondisi: 'Kotor', rekomendasi: 'Ganti', status: 'Harus Diganti', estimasi_biaya: 500000 }],
+  });
+  check('mekanik mengisi laporan pengecekan -> menunggu persetujuan', cek1.status === 200 && cek1.data.item.status === 'Menunggu Persetujuan', JSON.stringify(cek1.data));
+  check('laporan tersimpan di booking', cek1.data.item.pengecekan.items.length === 1 && cek1.data.item.pengecekan.items[0].estimasi_biaya === 500000);
+  check('mulai saat menunggu persetujuan -> 409', (await rudi.post(`/api/booking/${bid}/mulai`)).status === 409);
+  check('mitra tidak bisa menyetujui (403)', (await mitra1.post(`/api/booking/${bid}/setujui`)).status === 403);
+  const setuju = await budi.post(`/api/booking/${bid}/setujui`);
+  check('customer menyetujui -> pengerjaan dimulai', setuju.status === 200 && setuju.data.item.status === 'Dikerjakan' && setuju.data.item.pengecekan.status === 'Disetujui');
+  check('menyetujui dua kali -> 409', (await budi.post(`/api/booking/${bid}/setujui`)).status === 409);
   const parts = (await rudi.get('/api/mekanik/sparepart')).data.items;
   const oli = parts.find((p) => p.nama === 'Oli Mesin 1L');
   const stokAwal = oli.stok;
@@ -101,11 +116,11 @@ function check(name, cond, extra = '') {
   const inv = await mitra1.post(`/api/booking/${bid}/invoice`);
   const expected = jaya.layanan[0].harga + 2 * 65000;
   check('invoice = jasa + sparepart', inv.data.item.invoice_total === expected, `${inv.data.item.invoice_total} vs ${expected}`);
+  check('rating sebelum bayar -> 409', (await budi.post(`/api/booking/${bid}/rating`, { skor: 5 })).status === 409);
   check('customer membayar', (await budi.post(`/api/booking/${bid}/bayar`, { metode: 'QRIS' })).data.item.invoice_status === 'Lunas');
   check('bayar dua kali -> 409', (await budi.post(`/api/booking/${bid}/bayar`, { metode: 'QRIS' })).status === 409);
   check('customer memberi rating', (await budi.post(`/api/booking/${bid}/rating`, { skor: 5, ulasan: 'Bagus' })).data.item.rating_skor === 5);
   check('rating ganda -> 409', (await budi.post(`/api/booking/${bid}/rating`, { skor: 1 })).status === 409);
-
   console.log('Isolasi data antar peran');
   const budiList = (await budi.get('/api/booking')).data.items;
   check('customer hanya melihat booking miliknya', budiList.every((b) => b.customer_nama === 'Budi Santoso'));
@@ -153,7 +168,10 @@ function check(name, cond, extra = '') {
   console.log('Logout');
   await budi.post('/api/auth/logout');
 
-  server.close();
+  // Tunggu server berhenti dan tutup koneksi SQLite sebelum menghapus file sementara
+  // (di Windows file yang masih terbuka tidak bisa dihapus -> EPERM).
+  await new Promise((resolve) => server.close(resolve));
+  try { db.close(); } catch { /* sudah tertutup */ }
   for (const f of [tmp, tmp + '-wal', tmp + '-shm']) fs.rmSync(f, { force: true });
   console.log(`\n${passed} lulus, ${failed} gagal`);
   process.exit(failed ? 1 : 0);

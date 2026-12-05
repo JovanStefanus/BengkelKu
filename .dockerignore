@@ -7,6 +7,9 @@ data
 !.env.example
 npm-debug.log*
 test
+example ui
+%SCRATCH%
+.commandcode
 Dockerfile
 docker-compose.yml
 .dockerignore

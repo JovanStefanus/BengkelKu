@@ -1,12 +1,16 @@
 import { api, post } from './api.js';
-import { state, DEFAULT_LOC } from './state.js';
-import { html, toHtml, actions, ctx, toast, skeleton, currentTheme, initTheme, toggleTheme } from './ui.js';
+import { state, DEFAULT_LOC, DEFAULT_CARI, DEFAULT_CARI_PUB } from './state.js';
+import { html, toHtml, actions, ctx, toast, skeleton, initTheme, toggleTheme, confirmDialog } from './ui.js';
+import { icon } from './icons.js';
+import { NAV, roleHeader } from './shell.js';
 import * as auth from './auth-views.js';
 import { views as customer } from './customer.js';
 import { views as mitra } from './mitra.js';
 import { views as mekanik } from './mekanik.js';
 import { views as admin } from './admin.js';
 import { notifikasi, akun } from './shared.js';
+import { views as publicViews, publicShell } from './public-views.js';
+import { initAsisten, resetAsisten } from './asisten.js';
 
 initTheme();
 
@@ -17,62 +21,75 @@ const VIEWS = {
   mekanik: { notifikasi, akun, ...mekanik },
   admin: { notifikasi, akun, ...admin },
 };
-const NAV = {
-  customer: [['cari', 'Cari Bengkel'], ['marketplace', 'Marketplace Sparepart'], ['riwayat', 'Riwayat Saya']],
-  mitra: [['ringkasan', 'Ringkasan'], ['booking', 'Booking'], ['pesanan', 'Pesanan Sparepart'], ['mekanik', 'Mekanik'], ['sparepart', 'Sparepart'], ['layanan', 'Layanan'], ['profil', 'Profil']],
-  mekanik: [['tugas', 'Tugas Saya']],
-  admin: [['ringkasan', 'Ringkasan'], ['bengkel', 'Mitra Bengkel'], ['transaksi', 'Transaksi'], ['moderasi', 'Moderasi'], ['pengguna', 'Pengguna']],
-};
 const app = document.getElementById('app');
 const setApp = (content) => { app.innerHTML = toHtml(content); };
-
-function shell(content, page) {
-  const u = state.user;
-  const dark = currentTheme() === 'dark';
-  return html`
-    <a class="skip" href="#konten" data-action="skipContent">Lewati ke konten</a>
-    <header class="topbar">
-      <a class="brand" href="#/"><span class="logo">🔧</span> BengkelKu</a>
-      <nav class="nav" aria-label="Menu utama">${NAV[u.role].map(([k, l]) => html`<a href="#/${u.role}/${k}" ${k === page ? html`class="active" aria-current="page"` : ''}>${l}</a>`)}</nav>
-      <div class="userbox">
-        <button class="theme-toggle" data-action="toggleTheme" aria-label="Ganti tema terang/gelap" title="Ganti tema">${dark ? '☀️' : '🌙'}</button>
-        <a class="bell" href="#/${u.role}/notifikasi" aria-label="Notifikasi" ${page === 'notifikasi' ? html`aria-current="page"` : ''}>🔔<span class="count" id="bellcount" hidden></span></a>
-        <a class="userlink" href="#/${u.role}/akun" title="Akun saya">${u.nama}</a><span class="role">${u.role_label}</span>
-        <button data-action="logout">Keluar</button>
-      </div>
-    </header>
-    <main id="konten" tabindex="-1">${content}</main>`;
-}
+const roleShell = (content, page) => html`${roleHeader(page)}<main id="konten" tabindex="-1">${content}</main>`;
 
 let routing = 0;
 let currentPage = null; // halaman yang sedang tampil (untuk fokus & reset gulir hanya saat berpindah)
+
+const PUBLIC_PAGES = Object.keys(publicViews);
+
+async function renderPublic(page, token, param) {
+  try {
+    ctx.after = [];
+    if (page !== currentPage) setApp(publicShell(skeleton(), page));
+    const content = await publicViews[page](param);
+    if (token !== routing) return;
+    const changed = page !== currentPage;
+    currentPage = page;
+    setApp(publicShell(content, page));
+    if (changed) {
+      window.scrollTo(0, 0);
+      const h = app.querySelector('h1');
+      if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+    }
+    ctx.after.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
+  } catch (err) {
+    if (token !== routing) return;
+    setApp(publicShell(html`<div class="alert err">Gagal memuat halaman: ${err.message}</div>`, page));
+  }
+}
+
 async function route() {
   const token = ++routing; // abaikan hasil render lama jika pengguna berpindah halaman
-  const [first, second] = location.hash.replace(/^#\/?/, '').split('/');
+  const [rawFirst, second, third] = location.hash.replace(/^#\/?/, '').split('/');
+  const first = rawFirst || 'beranda';
 
   // Selalu ambil profil terbaru (peran & status bengkel) dari server.
   try { state.user = (await api('/auth/me')).user; } catch { state.user = null; }
 
   if (!state.user) {
+    resetAsisten();
+    if (PUBLIC_PAGES.includes(first)) { return renderPublic(first, token, third); }
     currentPage = null;
-    if (!['login', 'register', 'lupa', 'reset'].includes(first)) { location.hash = '#/login'; return; }
+    if (!['login', 'register', 'lupa', 'reset'].includes(first)) { location.hash = '#/beranda'; return; }
     if (!('demoLoaded' in state)) { try { state.cfg = await api('/config'); } catch { /* abaikan */ } state.demoLoaded = true; }
-    setApp(first === 'register' ? auth.register() : first === 'lupa' ? auth.lupa() : first === 'reset' ? auth.reset(second) : auth.login());
+    ctx.after = [];
+    setApp(first === 'register' ? auth.register(second) : first === 'lupa' ? auth.lupa() : first === 'reset' ? auth.reset(second) : auth.login(second));
+    ctx.after.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
     return;
   }
+
+  // Pengguna yang sudah login: hash kosong diarahkan ke dashboard perannya, halaman publik tetap bisa dibuka.
+  if (rawFirst === '') { location.hash = `#/${state.user.role}/${NAV[state.user.role][0][0]}`; return; }
+  if (PUBLIC_PAGES.includes(rawFirst)) { return renderPublic(rawFirst, token, third); }
 
   const role = state.user.role;
   const pages = VIEWS[role];
   if (first !== role || !pages[second]) { location.hash = `#/${role}/${NAV[role][0][0]}`; return; }
 
+  const key = third ? `${second}/${third}` : second;
   try {
     ctx.after = [];
-    if (second !== currentPage) setApp(shell(skeleton(), second)); // skeleton saat halaman sedang diambil
-    const content = await pages[second]();
+    if (key !== currentPage) {
+      setApp(roleShell(skeleton(), second)); // skeleton saat halaman sedang diambil
+    }
+    const content = await pages[second](third);
     if (token !== routing) return;
-    const changed = second !== currentPage;
-    currentPage = second;
-    setApp(shell(content, second));
+    const changed = key !== currentPage;
+    currentPage = key;
+    setApp(roleShell(content, second));
     if (changed) {
       window.scrollTo(0, 0);
       const h = app.querySelector('h1'); // arahkan fokus ke judul demi pembaca layar
@@ -80,10 +97,11 @@ async function route() {
     }
     ctx.after.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } }); // mis. inisialisasi peta setelah elemen ada di halaman
     refreshBell();
+    initAsisten();
   } catch (err) {
     if (token !== routing) return;
     if (err.status === 401) { location.hash = '#/login'; return; }
-    setApp(shell(html`<div class="alert err">Gagal memuat halaman: ${err.message}</div>`, second));
+    setApp(roleShell(html`<div class="alert err">Gagal memuat halaman: ${err.message}</div>`, second));
   }
 }
 // Angka notifikasi belum dibaca pada ikon lonceng.
@@ -104,13 +122,19 @@ ctx.refresh = async () => {
   window.scrollTo(0, y);
 };
 
+// Konfirmasi dulu sebelum keluar, seperti dialog pada referensi desain.
 actions.logout = async () => {
+  const ok = await confirmDialog('Anda akan keluar dari akun dan kembali ke halaman masuk.', {
+    title: 'Keluar dari akun?', confirmLabel: 'Ya, keluar', cancelLabel: 'Batal', icon: icon('logout', 22),
+  });
+  if (!ok) return;
   await post('/auth/logout');
   state.user = null;
   currentPage = null;
+  resetAsisten();
   state.cart = []; localStorage.removeItem('bk_cart');
   // Data pilihan pengguna sebelumnya tidak boleh terbawa ke pengguna berikutnya di browser yang sama.
-  Object.assign(state, { loc: { ...DEFAULT_LOC }, radius: 10, marketQ: '', marketKat: '', edit: null, kendaraan: [] });
+  Object.assign(state, { loc: { ...DEFAULT_LOC }, radius: 10, marketQ: '', marketKat: '', edit: null, kendaraan: [], cariPub: { ...DEFAULT_CARI_PUB }, cari: { ...DEFAULT_CARI } });
   location.hash = '#/login';
   route();
 };
@@ -121,7 +145,7 @@ actions.skipContent = () => {
   if (m) { m.focus({ preventScroll: true }); m.scrollIntoView({ block: 'start' }); }
 };
 // Ganti tema tanpa memuat ulang halaman.
-actions.toggleTheme = (el) => { el.textContent = toggleTheme() === 'dark' ? '☀️' : '🌙'; };
+actions.toggleTheme = (el) => { el.textContent = toggleTheme() === 'dark' ? '☀' : '☾'; };
 
 async function run(fn, el, e, btn) {
   if (!fn) return;
@@ -136,6 +160,16 @@ document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (el && !el.disabled) { e.preventDefault(); run(actions[el.dataset.action], el, e, el); }
 });
+// Menu akun (details) ditutup saat klik di luar atau menekan Escape.
+document.addEventListener('click', (e) => {
+  document.querySelectorAll('details.umenu[open]').forEach((d) => {
+    if (!d.contains(e.target)) d.open = false;
+  });
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  document.querySelectorAll('details.umenu[open]').forEach((d) => { d.open = false; });
+});
 document.addEventListener('submit', (e) => {
   const f = e.target.closest('form[data-submit]');
   if (!f) return;
@@ -146,6 +180,10 @@ document.addEventListener('change', (e) => {
   const el = e.target.closest('[data-change]');
   if (el) run(actions[el.dataset.change], el, e);
 });
+// Foto stok yang gagal dimuat dihapus agar fallback gradien CSS terlihat.
+document.addEventListener('error', (e) => {
+  if (e.target instanceof HTMLImageElement && e.target.closest('.photo')) e.target.remove();
+}, true);
 
 window.addEventListener('hashchange', route);
 route();

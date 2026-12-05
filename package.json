@@ -7,7 +7,8 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "reset": "node src/seed.js --reset",
-    "test": "node test/api.test.js && node test/features.test.js"
+    "import:osm": "node src/import-bengkel-osm.js",
+    "test": "node test/api.test.js && node test/features.test.js && node test/asisten.test.js"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

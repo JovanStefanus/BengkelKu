@@ -8,11 +8,16 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
-# Manifest disalin lebih dulu supaya cache layer npm install tidak batal saat kode berubah.
-COPY package.json ./
-RUN npm install --omit=dev && npm cache clean --force
+# Manifest + lockfile disalin lebih dulu supaya cache layer npm install tidak batal saat kode berubah.
+# npm ci memasang versi yang persis sama dengan package-lock.json, jadi build di mesin lain tidak meleset.
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
-COPY --chown=node:node . .
+# Hanya yang benar-benar dijalankan server yang disalin, bukan seluruh folder kerja
+# (test, data lokal, .env, dan file sisa tidak ikut masuk image).
+COPY --chown=node:node server.js ./
+COPY --chown=node:node src ./src
+COPY --chown=node:node public ./public
 
 # Folder data SQLite dibuat dan dimiliki user "node" agar volume bisa ditulis.
 RUN mkdir -p /data && chown node:node /data

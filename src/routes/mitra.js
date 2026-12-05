@@ -72,28 +72,47 @@ router.post('/mekanik/:id/password', (req, res) => {
 });
 
 // ---- CRUD generik untuk sparepart & layanan (hapus = nonaktifkan agar riwayat tetap utuh) ----
+// Gambar disimpan sebagai data URL (sudah dikompres di browser), jadi batasnya cukup longgar
+// untuk foto produk tapi tetap mencegah payload raksasa. Format wajib data:image/*;base64.
+const GAMBAR_RE = /^data:image\/(png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/;
+function readGambar(v) {
+  if (v === undefined || v === null || v === '') return null;
+  if (typeof v !== 'string' || !GAMBAR_RE.test(v)) throw bad('Format gambar tidak didukung (gunakan JPG, PNG, atau WEBP)');
+  if (v.length > 400000) throw bad('Ukuran gambar terlalu besar (maks. ±300 KB setelah dikompres)');
+  return v;
+}
+
 function readSparepart(b = {}) {
+  const harga = need(int(b.harga_jual, 0, 1e9), 'Harga harus angka >= 0');
+  const beli = b.harga_beli === undefined || b.harga_beli === '' ? 0 : need(int(b.harga_beli, 0, 1e9), 'Harga beli harus angka >= 0');
+  if (beli > harga) throw bad('Harga beli (modal) tidak boleh melebihi harga jual');
   return [
     need(str(b.nama, { min: 2, max: 100 }), 'Nama sparepart wajib diisi'),
     need(str(b.kategori, { min: 2, max: 40 }), 'Kategori wajib diisi'),
     need(int(b.stok, 0, 100000), 'Stok harus angka >= 0'),
-    need(int(b.harga_jual, 0, 1e9), 'Harga harus angka >= 0'),
+    harga,
+    beli,
+    readGambar(b.gambar),
   ];
 }
 router.get('/sparepart', (req, res) => {
   res.json({ items: db.prepare('SELECT * FROM sparepart WHERE id_bengkel = ? AND aktif = 1 ORDER BY nama').all(req.bengkel.id) });
 });
 router.post('/sparepart', (req, res) => {
-  const [nama, kategori, stok, harga] = readSparepart(req.body);
-  db.prepare('INSERT INTO sparepart (id_bengkel, nama, kategori, stok, harga_jual) VALUES (?, ?, ?, ?, ?)')
-    .run(req.bengkel.id, nama, kategori, stok, harga);
+  const [nama, kategori, stok, harga, beli, gambar] = readSparepart(req.body);
+  db.prepare('INSERT INTO sparepart (id_bengkel, nama, kategori, stok, harga_jual, harga_beli, gambar) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(req.bengkel.id, nama, kategori, stok, harga, beli, gambar);
   res.status(201).json({ ok: true });
 });
 router.put('/sparepart/:id', (req, res) => {
-  const [nama, kategori, stok, harga] = readSparepart(req.body);
-  const r = db.prepare('UPDATE sparepart SET nama = ?, kategori = ?, stok = ?, harga_jual = ? WHERE id = ? AND id_bengkel = ? AND aktif = 1')
-    .run(nama, kategori, stok, harga, Number(req.params.id), req.bengkel.id);
-  if (!r.changes) throw notFound();
+  const [nama, kategori, stok, harga, beli, gambar] = readSparepart(req.body);
+  // Gambar hanya diganti bila field dikirim; `null` eksplisit = hapus gambar.
+  const body = req.body || {};
+  const cur = db.prepare('SELECT gambar FROM sparepart WHERE id = ? AND id_bengkel = ? AND aktif = 1').get(Number(req.params.id), req.bengkel.id);
+  if (!cur) throw notFound();
+  const newGambar = 'gambar' in body ? gambar : cur.gambar;
+  db.prepare('UPDATE sparepart SET nama = ?, kategori = ?, stok = ?, harga_jual = ?, harga_beli = ?, gambar = ? WHERE id = ? AND id_bengkel = ? AND aktif = 1')
+    .run(nama, kategori, stok, harga, beli, newGambar, Number(req.params.id), req.bengkel.id);
   res.json({ ok: true });
 });
 router.delete('/sparepart/:id', (req, res) => {
@@ -130,18 +149,90 @@ router.delete('/servis/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// ---- Buku pemasukan: daftar transaksi yang benar-benar masuk (bukan cuma total) ----
+// Sumbernya dua: invoice servis yang sudah lunas dan penjualan sparepart (pesanan_detail).
+router.get('/pemasukan', (req, res) => {
+  const id = req.bengkel.id;
+  const servis = db.prepare(
+    `SELECT i.id AS ref, i.tanggal, i.total AS jumlah, i.metode_pembayaran AS metode,
+            bk.id AS id_booking, u.nama AS customer_nama
+     FROM invoice i
+     JOIN booking bk ON bk.id = i.id_booking
+     JOIN users u ON u.id = bk.id_customer
+     WHERE bk.id_bengkel = ? AND i.status_pembayaran = 'Lunas'
+     ORDER BY i.tanggal DESC, i.id DESC LIMIT 200`
+  ).all(id).map((r) => ({ ...r, jenis: 'Servis', keterangan: `Booking #${r.id_booking} · ${r.customer_nama}` }));
+
+  const sparepart = db.prepare(
+    `SELECT pd.id AS ref, p.tanggal, pd.subtotal AS jumlah, p.metode_pembayaran AS metode,
+            pd.nama, pd.qty
+     FROM pesanan_detail pd
+     JOIN pesanan_sparepart p ON p.id = pd.id_pesanan
+     WHERE pd.id_bengkel = ?
+     ORDER BY p.tanggal DESC, pd.id DESC LIMIT 200`
+  ).all(id).map((r) => ({ ...r, jenis: 'Sparepart', keterangan: `${r.nama} × ${r.qty}` }));
+
+  const items = [...servis, ...sparepart].sort((a, b) => String(b.tanggal).localeCompare(String(a.tanggal)));
+  res.json({ items, total: items.reduce((s, r) => s + r.jumlah, 0) });
+});
+
+// ---- Pengeluaran operasional ----
+const KATEGORI_PENGELUARAN = ['Pembelian Stok', 'Gaji', 'Sewa', 'Listrik & Air', 'Peralatan', 'Lainnya'];
+
+router.get('/pengeluaran', (req, res) => {
+  const bulan = str(req.query.bulan, { min: 7, max: 7 }); // format YYYY-MM
+  const items = bulan
+    ? db.prepare("SELECT * FROM pengeluaran WHERE id_bengkel = ? AND strftime('%Y-%m', tanggal) = ? ORDER BY tanggal DESC, id DESC").all(req.bengkel.id, bulan)
+    : db.prepare('SELECT * FROM pengeluaran WHERE id_bengkel = ? ORDER BY tanggal DESC, id DESC LIMIT 200').all(req.bengkel.id);
+  res.json({ items, kategori: KATEGORI_PENGELUARAN });
+});
+
+router.post('/pengeluaran', (req, res) => {
+  const b = req.body || {};
+  const tanggal = need(str(b.tanggal, { min: 8, max: 30 }), 'Tanggal wajib diisi');
+  if (Number.isNaN(new Date(tanggal).getTime())) throw bad('Tanggal tidak valid');
+  const kategori = KATEGORI_PENGELUARAN.includes(b.kategori) ? b.kategori : null;
+  if (!kategori) throw bad('Kategori pengeluaran tidak valid');
+  const jumlah = need(int(b.jumlah, 1, 1e12), 'Jumlah harus lebih dari 0');
+  const keterangan = b.keterangan ? str(b.keterangan, { max: 200 }) : null;
+  db.prepare('INSERT INTO pengeluaran (id_bengkel, tanggal, kategori, keterangan, jumlah) VALUES (?, ?, ?, ?, ?)')
+    .run(req.bengkel.id, tanggal, kategori, keterangan, jumlah);
+  res.status(201).json({ ok: true });
+});
+
+router.delete('/pengeluaran/:id', (req, res) => {
+  const r = db.prepare('DELETE FROM pengeluaran WHERE id = ? AND id_bengkel = ?').run(Number(req.params.id), req.bengkel.id);
+  if (!r.changes) throw notFound('Pengeluaran tidak ditemukan');
+  res.json({ ok: true });
+});
+
 // ---- Ringkasan / laporan bengkel ----
+// Pemasukan = invoice lunas (jasa) + penjualan sparepart. Pengeluaran = biaya operasional
+// + modal (harga beli) sparepart yang terjual, sehingga laba bersih mencerminkan untung nyata.
 router.get('/laporan', (req, res) => {
   const id = req.bengkel.id;
   const one = (sql, ...a) => db.prepare(sql).get(...a);
   const perStatus = db.prepare('SELECT status, COUNT(*) AS jumlah FROM booking WHERE id_bengkel = ? GROUP BY status').all(id);
+
+  const pendapatanServis = one("SELECT COALESCE(SUM(i.total),0) AS t FROM invoice i JOIN booking bk ON bk.id = i.id_booking WHERE bk.id_bengkel = ? AND i.status_pembayaran = 'Lunas'", id).t;
+  const pendapatanSparepart = one('SELECT COALESCE(SUM(subtotal),0) AS t FROM pesanan_detail WHERE id_bengkel = ?', id).t;
+  const modalSparepart = one('SELECT COALESCE(SUM(p.qty * s.harga_beli),0) AS t FROM pemakaian_sparepart p JOIN sparepart s ON s.id = p.id_sparepart WHERE s.id_bengkel = ?', id).t;
+  const pengeluaranOperasional = one('SELECT COALESCE(SUM(jumlah),0) AS t FROM pengeluaran WHERE id_bengkel = ?', id).t;
+  const pemasukan = pendapatanServis + pendapatanSparepart;
+  const pengeluaran = pengeluaranOperasional + modalSparepart;
+
   res.json({
     status_bengkel: req.bengkel.status,
     booking_per_status: perStatus,
     total_booking: perStatus.reduce((s, r) => s + r.jumlah, 0),
-    pendapatan_servis: one("SELECT COALESCE(SUM(i.total),0) AS t FROM invoice i JOIN booking bk ON bk.id = i.id_booking WHERE bk.id_bengkel = ? AND i.status_pembayaran = 'Lunas'", id).t,
+    pendapatan_servis: pendapatanServis,
     tagihan_belum_lunas: one("SELECT COALESCE(SUM(i.total),0) AS t FROM invoice i JOIN booking bk ON bk.id = i.id_booking WHERE bk.id_bengkel = ? AND i.status_pembayaran = 'Belum Lunas'", id).t,
-    pendapatan_sparepart: one('SELECT COALESCE(SUM(subtotal),0) AS t FROM pesanan_detail WHERE id_bengkel = ?', id).t,
+    pendapatan_sparepart: pendapatanSparepart,
+    pemasukan,
+    pengeluaran_operasional: pengeluaranOperasional,
+    modal_sparepart: modalSparepart,
+    pengeluaran,
+    laba_bersih: pemasukan - pengeluaran,
     rating: one('SELECT ROUND(AVG(skor),1) AS avg, COUNT(*) AS n FROM rating WHERE id_bengkel = ?', id),
     stok_menipis: db.prepare('SELECT id, nama, stok FROM sparepart WHERE id_bengkel = ? AND aktif = 1 AND stok < 10 ORDER BY stok').all(id),
   });

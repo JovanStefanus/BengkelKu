@@ -4,6 +4,8 @@ Aplikasi web full-stack: pelanggan mencari bengkel dalam radius 5–10 km, booki
 
 **Teknologi:** Node.js (≥ 22) · Express 5 · SQLite (`better-sqlite3`) · JWT di cookie `HttpOnly` · bcrypt · Nodemailer (opsional) · frontend vanilla JS (ES modules, tanpa build step) · peta Leaflet + OpenStreetMap · Docker (opsional, lihat di bawah).
 
+**Tampilan:** design system navy–merah–biru muda dengan kartu putih membulat. Halaman publik terdiri dari **Beranda** (hero, fitur, alur service), **Cari Bengkel** (satu filter bar + daftar hasil + peta), dan **Cek Status**. Detail tiap booking menampilkan **Tracking Service & Laporan Pengecekan** (progres, hasil pengecekan teknis, estimasi biaya, persetujuan pengerjaan). Foto contoh diambil dari Pexels dan dimuat langsung; bila gagal dimuat/offline, kartu memakai gradien fallback. Peta memakai tile © kontributor OpenStreetMap.
+
 ## Menjalankan di komputer sendiri
 
 ```bash
@@ -23,7 +25,20 @@ Saat database masih kosong, aplikasi otomatis membuat tabel dan mengisi **data d
 
 Akun demo lain: `rina@example.com`, `sinta@example.com` (customer), `mitra2..mitra7@example.com`, mekanik `sari@`, `dedi@`, `bayu@`, `fajar@`, `nanda@`, `hendra@`, `yoga@` `bengkelku.id`. Semua password `password123`.
 
-`npm run reset` mengosongkan database lalu mengisi ulang. `npm test` menjalankan tes integrasi API (114 pengecekan, memakai database sementara).
+`npm run reset` mengosongkan database lalu mengisi ulang. `npm test` menjalankan tes integrasi API (141 pengecekan, memakai database sementara; tes AI memakai penyedia tiruan sehingga tidak memerlukan API key).
+
+### Mengaktifkan asisten AI (opsional)
+
+Widget chat hanya muncul bila server punya API key. Isi di `.env`:
+
+```bash
+AI_API_KEY=sk-...            # dari platform.deepseek.com
+AI_BASE_URL=https://api.deepseek.com
+AI_MODEL=deepseek-chat
+AI_RATE_MAX=20               # pertanyaan per akun per 5 menit
+```
+
+Bila memakai penyedia lain yang kompatibel OpenAI (OpenAI, Groq, Together, Ollama lokal), cukup ganti `AI_BASE_URL` dan `AI_MODEL`. Dengan `docker compose`, variabel ini sudah diteruskan ke container; jalankan `docker compose up -d` ulang setelah mengubah `.env`. Mengosongkan `AI_API_KEY` mematikan fitur tanpa mengubah kode.
 
 **Jika `npm install` gagal dengan error `node-gyp`:** pastikan Node.js ≥ 22 (`node -v`). Paket `better-sqlite3` sudah membawa binary siap pakai untuk Windows/macOS/Linux sehingga tidak perlu compiler; gunakan `npm install` (bukan `npm ci`) dan **jangan memakai `package-lock.json` hasil mesin lain** — hapus file itu lalu ulangi `npm install`.
 
@@ -39,17 +54,37 @@ docker compose up -d --build
 
 `docker-compose.yml` menjalankan aplikasi dengan **volume bernama `bengkelku-data`** yang dipasang di `/data`, jadi database SQLite tetap tersimpan walau container di-restart atau di-update. `DB_PATH` otomatis diarahkan ke `/data/bengkelku.db`.
 
+`docker-compose.override.yml` otomatis digabung oleh Docker Compose dan berisi **mode pengembangan**: server memakai `node --watch` dan kode di-bind mount, sehingga perubahan file di mesin Anda langsung terbaca tanpa rebuild.
+
 ```bash
 docker compose logs -f                              # lihat log
 docker compose down                                 # hentikan (data tetap ada)
 docker compose down -v                              # hentikan + hapus database
 docker compose exec app node src/seed.js --reset    # reset isi database
+docker compose -f docker-compose.yml up -d --build  # jalankan mode produksi saja (tanpa override)
 ```
 
 Catatan Docker:
 - `JWT_SECRET` **wajib** diisi di `.env` (compose menolak start bila kosong). Generate: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`.
+- Image memasang dependensi dengan `npm ci` (versi persis dari `package-lock.json`), dan hanya menyalin `server.js`, `src/`, serta `public/` — jadi `test/`, `data/`, dan `.env` tidak ikut masuk image.
 - Akun admin memakai `ADMIN_EMAIL` / `ADMIN_PASSWORD` dari `.env`; bila dibiarkan kosong, defaultnya `admin@bengkelku.id` / `admin12345`.
+- `SMTP_URL` dan `MAIL_FROM` diteruskan ke container. Bila `SMTP_URL` kosong, aplikasi berjalan dalam mode demo: tautan reset password ditampilkan di layar, bukan dikirim lewat email.
+- `NODE_ENV` di container dipaku `production` agar perilakunya tidak berubah mengikuti isi `.env`. Karena itu cookie sesi memakai flag `Secure`, yang hanya dikirim browser lewat HTTPS. Jika menguji lewat **http://** di jaringan lokal (mis. dibuka dari ponsel dengan IP LAN), set `COOKIE_SECURE=false`; jangan dibiarkan `false` di domain publik yang sudah HTTPS.
 - `.env` sudah masuk `.gitignore`, jadi rahasia tidak ikut ke Git.
+
+## Impor bengkel dari OpenStreetMap (opsional)
+
+`npm run import:osm` mengambil bengkel motor/mobil di Bandung Raya dari **Photon** (indeks pencarian OpenStreetMap) secara default, atau **Overpass API** dengan `--source overpass`. Data © kontributor OpenStreetMap, lisensi ODbL. Setiap bengkel baru menjadi mitra **Aktif** dengan 1 mekanik dan layanan contoh. Aman dijalankan berulang: bengkel dengan nama sama di lokasi berdekatan dilewati.
+
+```bash
+npm run import:osm                                       # Photon (indeks OSM)
+npm run import:osm -- --source overpass                  # Overpass API (lebih lengkap bila tersedia)
+npm run import:osm -- --limit 25                         # batasi jumlah bengkel
+npm run import:osm -- --dry-run                          # lihat daftar tanpa menulis ke database
+npm run import:osm -- --file src/data/bengkel-bandung.json   # pakai dataset tersimpan
+```
+
+Dataset 18 bengkel hasil pengambilan awal disimpan di `src/data/bengkel-bandung.json`. Akun mitra/mekanik hasil impor memakai password demo `password123` (email `osm-...@bengkelku.local`). **Hanya nama/alamat/koordinat yang berasal dari OpenStreetMap — harga layanan dan data mekanik adalah contoh.** Data impor ikut terhapus oleh `npm run reset`; jalankan impor lagi setelah reset. Jika server OSM sedang sibuk, gunakan `--file` atau coba lagi nanti.
 
 ## Login & daftar per peran
 
@@ -68,19 +103,23 @@ Semua peran bisa memakai "Lupa password?" di halaman login (lewat email akun).
 
 - **Peta interaktif (Cari Bengkel):** titik biru = lokasi Anda, lingkaran = radius, penanda = bengkel. **Klik peta untuk memindahkan lokasi** (berguna untuk demo tanpa GPS). Popup penanda punya tombol "Lihat & booking". Mitra Bengkel menentukan lokasi bengkelnya dengan klik/seret penanda di peta (saat daftar dan di menu Profil). Jika peta gagal dimuat, halaman tetap berfungsi dengan kolom koordinat biasa.
 - **Notifikasi:** ikon 🔔 di pojok atas menampilkan jumlah yang belum dibaca. Notifikasi dibuat otomatis untuk: booking baru/diterima/ditolak/dibatalkan, servis dimulai/selesai, invoice terbit, pembayaran, rating, pesanan sparepart, pendaftaran mitra, dan persetujuan admin. Klik notifikasi untuk membuka halaman terkait.
-- **Akun Saya (semua peran):** ubah nama & no. HP, ganti password. Customer juga mengelola daftar kendaraan. Mitra Bengkel bisa mereset password mekaniknya.
+- **Akun Saya (semua peran):** ubah nama & no. HP, ganti password. Customer juga mengelola daftar kendaraan (merk & tipe dipilih dari daftar, tahun dari dropdown). Mitra Bengkel bisa mereset password mekaniknya.
+- **Keuangan mitra:** Ringkasan Bengkel menampilkan **pemasukan** (invoice servis lunas + penjualan sparepart), **pengeluaran** (biaya operasional + modal sparepart yang terjual), dan **laba bersih**. Menu **Keuangan** memuat **riwayat pemasukan** (tiap transaksi: tanggal, jenis, keterangan, metode, jumlah — terisi otomatis saat customer membayar), pencatatan **pengeluaran** (sewa, gaji, listrik, pembelian stok, peralatan) beserta riwayatnya. Laba bernilai negatif ditandai merah.
+- **Foto & modal sparepart:** setiap sparepart punya **harga beli (modal)** sehingga margin langsung terlihat di katalog, dan **foto** opsional. Foto dikompres di browser (maks. 640 px, JPEG) lalu disimpan sebagai data URL — tidak perlu storage/tempat upload terpisah. Customer melihat foto itu di Marketplace; bila kosong, dipakai foto stok.
+- **Asisten AI (opsional):** widget chat di pojok kanan bawah untuk customer yang baru pertama kali memakai situs. Bisa memilih bengkel sesuai keluhan (memakai bengkel, jarak, dan harga asli dari database), menjelaskan alur booking → pengecekan → persetujuan → pembayaran → rating, dan mengecek status booking milik user sendiri. Aktif hanya bila `AI_API_KEY` diisi; tanpa key widget tidak muncul dan aplikasi berjalan seperti biasa. Bawaan memakai **DeepSeek** (`deepseek-chat`); karena API-nya kompatibel OpenAI, penyedia lain cukup lewat `AI_BASE_URL` + `AI_MODEL`. API key **hanya dibaca di server** — browser tidak pernah menerimanya, dan tiap jawaban dibatasi 20 pertanyaan/5 menit per akun untuk mengendalikan biaya.
 - **Lupa password:** halaman `#/lupa` mengirim tautan berlaku 30 menit, sekali pakai. Setelah password diganti/di-reset, semua sesi login lama otomatis berakhir.
 - **Tampilan:** tema terang/gelap lewat tombol 🌙/☀️ di header (mengikuti preferensi sistem dan diingat di browser), skeleton saat halaman dimuat, dialog konfirmasi sendiri (bukan popup bawaan browser), toast yang bisa ditutup, serta aksesibilitas dasar (skip link, fokus pindah ke judul halaman, `aria` pada dialog & notifikasi).
 
 ## Alur utama
 
 1. Customer membuka **Cari Bengkel**, lokasi diambil dari GPS browser (atau titik default Bandung), memilih radius 5/10/25 km. Server menghitung jarak dengan rumus Haversine dan mengurutkan dari yang terdekat.
-2. Customer memilih bengkel dan mengirim booking (layanan, kendaraan, jadwal, keluhan). Bila layanan yang dibutuhkan **tidak ada di daftar bengkel**, customer mencentang **"Layanan lainnya"** dan menuliskan layanan bebas (teks 3–120 karakter), boleh tanpa memilih layanan dari daftar. **Customer tidak memilih mekanik.**
-3. Mitra Bengkel menerima booking sekaligus **menugaskan mekanik**, atau menolaknya.
-4. Mekanik: Mulai kerjakan → catat sparepart yang dipakai (stok berkurang otomatis) → Tandai selesai.
-5. Mitra menerbitkan invoice (jasa + sparepart). Customer membayar (simulasi) atau Mitra menandai lunas untuk pembayaran tunai. Customer memberi rating.
-6. **Marketplace Sparepart:** customer mencari sparepart lintas bengkel, memasukkan ke keranjang, checkout. Stok berkurang dalam satu transaksi database; Mitra memproses pesanannya.
-7. Admin Platform memverifikasi mitra baru, memantau transaksi, dan memoderasi sparepart serta ulasan.
+2. Customer memilih bengkel dan mengirim booking (layanan, kendaraan, jadwal, keluhan). Data kendaraan diisi lewat dropdown **jenis → merk → tipe → tahun**; bila merk/tipe tidak ada di daftar, pilih **"Lainnya (tulis sendiri)"** lalu isi kolom teks yang muncul. Bila layanan yang dibutuhkan **tidak ada di daftar bengkel**, customer mencentang **"Layanan lainnya"** dan menuliskan layanan bebas (teks 3–120 karakter), boleh tanpa memilih layanan dari daftar. **Customer tidak memilih mekanik.**
+3. Mitra Bengkel menerima booking sekaligus **menugaskan mekanik**, atau menolaknya. Setelah kendaraan diterima, **mekanik atau mitra mengisi laporan pengecekan teknis** (temuan, kondisi, rekomendasi, status, estimasi biaya). Booking lalu masuk status **Menunggu Persetujuan**.
+4. Customer membuka **Cek Status → Tracking Service & Laporan Pengecekan**: melihat hasil pengecekan dan rincian estimasi, lalu menekan **Setujui Pengerjaan**. Setelah disetujui, status berubah menjadi **Dikerjakan** — pengerjaan tidak bisa dimulai tanpa persetujuan customer.
+5. Mekanik mencatat sparepart yang dipakai (stok berkurang otomatis) → Tandai selesai.
+6. Mitra menerbitkan invoice (jasa + sparepart). Customer membayar (simulasi) atau Mitra menandai lunas untuk pembayaran tunai. **Rating baru bisa diberikan setelah servis selesai *dan* invoice sudah lunas** — selama invoice belum terbit, halaman tracking menampilkan "menunggu bengkel menerbitkan invoice"; selama belum lunas, blok pembayaran tetap tampil dengan tombol Bayar.
+7. **Marketplace Sparepart:** customer mencari sparepart lintas bengkel, memasukkan ke keranjang, checkout. Stok berkurang dalam satu transaksi database; Mitra memproses pesanannya.
+8. Admin Platform memverifikasi mitra baru, memantau transaksi, dan memoderasi sparepart serta ulasan.
 
 ## Struktur proyek
 
@@ -89,21 +128,26 @@ server.js              Entry point Express (header keamanan, routing, error hand
 src/db.js              Skema SQLite (sesuai ERD)
 src/auth.js            JWT cookie, middleware auth & requireRole
 src/seed.js            Admin awal + data demo
-src/routes/            auth, customer, booking, pesanan, mitra, mekanik, admin, notifikasi
+src/routes/            auth, customer, booking, pesanan, mitra, mekanik, admin, notifikasi, asisten (AI)
 src/mailer.js          Pengiriman email (SMTP opsional)   src/notify.js  Pembuat notifikasi
-public/                Frontend (index.html, css/, js/ — satu file per peran, map.js, shared.js)
+src/ai.js              Klien AI (DeepSeek/OpenAI-compatible), key hanya di server
+public/                Frontend (index.html, css/, js/ — satu file per peran, map.js, shared.js, pengecekan-form.js, asisten.js)
 public/vendor/leaflet/ Leaflet 1.9.4 (BSD-2) disalin lokal karena CSP hanya mengizinkan skrip dari server sendiri
-test/                  api.test.js (alur utama & hak akses), features.test.js (reset password, profil, notifikasi)
+test/                  api.test.js (alur utama & hak akses), features.test.js (reset password, profil, notifikasi), asisten.test.js (AI, pakai penyedia tiruan)
 Dockerfile             Image Node 22 + SQLite (user non-root, HEALTHCHECK)
 docker-compose.yml     Menjalankan app + volume permanen untuk database
 .dockerignore          Mengecualikan node_modules, data, .env dari build context
 ```
 
+### Menambah merk/tipe kendaraan
+
+Daftar merk & tipe ada di `public/js/vehicle-data.js` (data statis, tanpa build step). Tambahkan merek baru sebagai key dan modelnya sebagai array, mis. `Toyota: ['Avanza', 'Calya', ...]`. Pilihan merk otomatis diurutkan alfabetis, dan opsi **"Lainnya (tulis sendiri)"** tetap tersedia di form booking, Akun Saya, serta filter Cari Bengkel untuk kendaraan yang tidak ada di daftar.
+
 ## Kesesuaian dengan diagram
 
-- **ERD → tabel:** `users`, `bengkel`, `mekanik`, `kendaraan`, `jenis_servis`, `booking`, `booking_detail`, `sparepart`, `pemakaian_sparepart`, `pesanan_sparepart`, `pesanan_detail`, `invoice`, `rating`. Tambahan dibanding diagram: kolom `aktif` (hapus = nonaktifkan agar riwayat tetap utuh), `mekanik.id_user` (akun login mekanik), status per baris pesanan sparepart, dan `booking.layanan_lain` (layanan bebas bila tidak ada di daftar bengkel).
+- **ERD → tabel:** `users`, `bengkel`, `mekanik`, `kendaraan`, `jenis_servis`, `booking`, `booking_detail`, `sparepart`, `pemakaian_sparepart`, `pesanan_sparepart`, `pesanan_detail`, `invoice`, `rating`. Tambahan dibanding diagram: kolom `kendaraan.tipe` (merk & tipe/model disimpan terpisah), `aktif` (hapus = nonaktifkan agar riwayat tetap utuh), `mekanik.id_user` (akun login mekanik), `booking.layanan_lain` (layanan bebas bila tidak ada di daftar bengkel), `sparepart.harga_beli` + `sparepart.gambar` (modal & foto), serta tabel **`pengecekan`** + **`pengecekan_item`** (laporan pengecekan teknis) dan **`pengeluaran`** (biaya operasional untuk laporan laba).
 - **Use case → fitur:** semua use case di diagram punya halaman dan endpoint (lihat `src/routes/*`).
-- **Activity diagram:** status booking `Menunggu Verifikasi → Diterima → Dikerjakan → Selesai` (atau `Ditolak` / `Dibatalkan`); perpindahan status dijaga di server sehingga tidak bisa melompati langkah.
+- **Activity diagram:** status booking `Menunggu Verifikasi → Diterima → Menunggu Persetujuan → Dikerjakan → Selesai` (atau `Ditolak` / `Dibatalkan`); perpindahan status dijaga di server sehingga tidak bisa melompati langkah. `Menunggu Persetujuan` muncul setelah laporan pengecekan diisi; `Dikerjakan` hanya bisa dicapai lewat persetujuan customer.
 
 ## Deploy ke cloud
 

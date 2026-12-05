@@ -23,7 +23,7 @@ app.use((req, res, next) => {
     'Referrer-Policy': 'strict-origin-when-cross-origin', // OpenStreetMap mewajibkan Referer pada permintaan tile peta
     'Content-Security-Policy':
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
-      "font-src https://fonts.gstatic.com; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+      "font-src https://fonts.gstatic.com; img-src 'self' data: https://images.pexels.com https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
   });
   next();
 });
@@ -41,7 +41,17 @@ app.use('/api', (req, res, next) => {
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
-app.get('/api/config', (req, res) => res.json({ demo: process.env.SEED_DEMO !== 'false' }));
+// Hanya di mode demo (SEED_DEMO aktif). Password akun demo HARUS datang dari env saat seeding,
+// bukan ditulis di klien: password admin berbeda di tiap instalasi (ADMIN_PASSWORD di .env),
+// sehingga daftar yang di-hardcode membuat tombol isi-otomatis gagal login.
+app.get('/api/config', (req, res) => {
+  const demo = process.env.SEED_DEMO !== 'false';
+  const demoAccounts = demo && process.env.ADMIN_EMAIL
+    ? [{ role: 'admin', email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD || 'admin12345' }]
+    : [];
+  res.json({ demo, demoAccounts });
+});
+app.use('/api/public', require('./src/routes/public'));
 app.use('/api/auth', require('./src/routes/auth'));
 
 app.use('/api', auth); // semua route di bawah ini wajib login
@@ -52,6 +62,7 @@ app.use('/api/mitra', require('./src/routes/mitra'));
 app.use('/api/mekanik', require('./src/routes/mekanik'));
 app.use('/api/admin', require('./src/routes/admin'));
 app.use('/api/notifikasi', require('./src/routes/notifikasi'));
+app.use('/api/asisten', require('./src/routes/asisten'));
 app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint tidak ditemukan' }));
 
 // eslint-disable-next-line no-unused-vars

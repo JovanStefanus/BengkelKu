@@ -1,0 +1,146 @@
+[
+  {
+    "nama": "Auto88",
+    "alamat": "Jalan Buah Batu No. 152, Bandung",
+    "lat": -6.937907,
+    "lng": 107.623369,
+    "jenis": "Mobil",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Bengkel Mobil",
+    "alamat": "Jalan Abdul Haris Nasution, Bandung",
+    "lat": -6.916886,
+    "lng": 107.705371,
+    "jenis": "Mobil",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Bengkel Mobil Sempurna Jaya",
+    "alamat": "Jalan Kencanawangi Utara, Bandung",
+    "lat": -6.95772,
+    "lng": 107.651817,
+    "jenis": "Mobil",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Bengkel Motor 77",
+    "alamat": "Surapati No. 77, Bandung",
+    "lat": -6.899106,
+    "lng": 107.62355,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Championship Motor",
+    "alamat": "Jalan Dipatiukur, Bandung",
+    "lat": -6.885794,
+    "lng": 107.614815,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Cihampelas Motor",
+    "alamat": "Jalan Cihampelas, Bandung",
+    "lat": -6.902998,
+    "lng": 107.604485,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Dewa Motor",
+    "alamat": "Jalan Sadang Serang, Bandung",
+    "lat": -6.892008,
+    "lng": 107.627282,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Dio Motor",
+    "alamat": "Jalan Abdul Haris Nasution, Bandung",
+    "lat": -6.920775,
+    "lng": 107.709412,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Han Motor",
+    "alamat": "Jalan Panorama I, Lembang",
+    "lat": -6.814051,
+    "lng": 107.621721,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "IRED Motor",
+    "alamat": "Jalan Sadang Serang, Bandung",
+    "lat": -6.890533,
+    "lng": 107.62677,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "KGH Motor",
+    "alamat": "Jalan Cihampelas, Bandung",
+    "lat": -6.901933,
+    "lng": 107.604515,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Naripan Motor",
+    "alamat": "Jalan ABC, Bandung",
+    "lat": -6.919613,
+    "lng": 107.609421,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "rahman motor",
+    "alamat": "Jalan Gedebage, Bandung",
+    "lat": -6.942589,
+    "lng": 107.689184,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Sanjaya Motor",
+    "alamat": "Jalan Babakan Surabaya, Bandung",
+    "lat": -6.913699,
+    "lng": 107.645377,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Shell Service",
+    "alamat": "Jalan PH. H. Mustofa, Bandung",
+    "lat": -6.901319,
+    "lng": 107.650711,
+    "jenis": "Mobil",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Sinar Muria Motor",
+    "alamat": "Jalan Dago Barat, Bandung",
+    "lat": -6.875773,
+    "lng": 107.618208,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Sunda Motor Express",
+    "alamat": "Jalan Mekar Laksana, Bandung",
+    "lat": -6.953429,
+    "lng": 107.604676,
+    "jenis": "Motor",
+    "jam": "08.00 - 17.00"
+  },
+  {
+    "nama": "Tirta Sanjaya Mobil",
+    "alamat": "Jalan Peta No. 40, Bandung",
+    "lat": -6.936962,
+    "lng": 107.600754,
+    "jenis": "Mobil",
+    "jam": "08.00 - 17.00"
+  }
+]
