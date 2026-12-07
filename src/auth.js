@@ -35,28 +35,33 @@ function readCookie(req, name) {
 }
 
 // Middleware: wajib login. Peran SELALU dibaca dari database, bukan dari klien.
-function auth(req, res, next) {
+async function auth(req, res, next) {
   const token = readCookie(req, COOKIE);
   if (!token) return res.status(401).json({ error: 'Silakan login terlebih dahulu' });
   let payload;
   try { payload = jwt.verify(token, SECRET); }
   catch { return res.status(401).json({ error: 'Sesi berakhir, silakan login ulang' }); }
 
-  const user = db.prepare('SELECT id, nama, email, no_hp, role, token_version FROM users WHERE id = ?').get(payload.sub);
-  if (!user) return res.status(401).json({ error: 'Akun tidak ditemukan' });
-  // Ganti/reset password menaikkan token_version sehingga sesi lama otomatis tidak berlaku.
-  if ((payload.v || 0) !== user.token_version) return res.status(401).json({ error: 'Sesi berakhir, silakan login ulang' });
+  try {
+    const user = await db.get('SELECT id, nama, email, no_hp, role, token_version FROM users WHERE id = ?', [payload.sub]);
+    if (!user) return res.status(401).json({ error: 'Akun tidak ditemukan' });
+    // Ganti/reset password menaikkan token_version sehingga sesi lama otomatis tidak berlaku.
+    if ((payload.v || 0) !== user.token_version) return res.status(401).json({ error: 'Sesi berakhir, silakan login ulang' });
 
-  if (user.role === 'mitra') {
-    req.bengkel = db.prepare('SELECT * FROM bengkel WHERE id_pemilik = ?').get(user.id);
-  } else if (user.role === 'mekanik') {
-    req.mekanik = db.prepare(
-      `SELECT m.*, b.nama AS bengkel_nama FROM mekanik m JOIN bengkel b ON b.id = m.id_bengkel WHERE m.id_user = ?`
-    ).get(user.id);
-    if (!req.mekanik || !req.mekanik.aktif) return res.status(401).json({ error: 'Akun mekanik tidak aktif' });
+    if (user.role === 'mitra') {
+      req.bengkel = await db.get('SELECT * FROM bengkel WHERE id_pemilik = ?', [user.id]);
+    } else if (user.role === 'mekanik') {
+      req.mekanik = await db.get(
+        `SELECT m.*, b.nama AS bengkel_nama FROM mekanik m JOIN bengkel b ON b.id = m.id_bengkel WHERE m.id_user = ?`,
+        [user.id]
+      );
+      if (!req.mekanik || !req.mekanik.aktif) return res.status(401).json({ error: 'Akun mekanik tidak aktif' });
+    }
+    req.user = user;
+    next();
+  } catch (e) {
+    next(e);
   }
-  req.user = user;
-  next();
 }
 
 const requireRole = (...roles) => (req, res, next) =>

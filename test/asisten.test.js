@@ -1,11 +1,11 @@
 // Uji asisten AI tanpa memanggil DeepSeek sungguhan.
 // Penyedia tiruan meniru format OpenAI, jadi alur & konteks bisa diperiksa penuh:
 // env AI_* harus diset SEBELUM server dimuat agar modul ai.js membaca nilainya.
+const fs = require('fs');
 const path = require('path');
-const os = require('os');
 const http = require('http');
+if (fs.existsSync(path.join(__dirname, '..', '.env')) && process.loadEnvFile) process.loadEnvFile(path.join(__dirname, '..', '.env'));
 
-process.env.DB_PATH = path.join(os.tmpdir(), `bk-ai-${Date.now()}.db`);
 process.env.LOGIN_RATE_MAX = '1000';
 process.env.ADMIN_EMAIL = 'admin@bengkelku.id';
 process.env.ADMIN_PASSWORD = 'admin12345';
@@ -37,6 +37,10 @@ function buatPenyedia(handler) {
 (async () => {
   // Fase 1: tanpa API key.
   const app = require(path.join(process.cwd(), 'server'));
+  const db = require(path.join(process.cwd(), 'src/db'));
+  const { reset } = require(path.join(process.cwd(), 'src/seed'));
+  await app.locals.ready;
+  await reset();
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
 
@@ -81,6 +85,7 @@ function buatPenyedia(handler) {
   delete require.cache[require.resolve(path.join(process.cwd(), 'server.js'))];
 
   const app2 = require(path.join(process.cwd(), 'server'));
+  await app2.locals.ready;
   const server2 = app2.listen(0);
   const base2 = `http://127.0.0.1:${server2.address().port}`;
   cookie = '';
@@ -138,6 +143,7 @@ function buatPenyedia(handler) {
   check('key ditolak -> pesan ramah, bukan detail mentah', /API key AI ditolak/.test(pesan), pesan);
 
   penyedia.close(); penyedia401.close(); server2.close();
+  await db.end();
   console.log(`\n${lulus} lulus, ${gagal} gagal`);
   process.exit(gagal ? 1 : 0);
 })();

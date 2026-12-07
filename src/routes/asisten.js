@@ -23,26 +23,30 @@ const MAX_CHARS = 600;
 const KONTEKS_BENGKEL = 6;
 const KONTEKS_LAYANAN = 8;
 
-function bengkelTerdekat(lat, lng, radius = 25) {
+async function bengkelTerdekat(lat, lng, radius = 25) {
   if (lat === null || lng === null) return [];
-  const rows = db.prepare(
+  const rows = await db.all(
     `SELECT b.id, b.nama, b.alamat, b.jam_operasional, b.jenis, b.lat, b.lng,
             (SELECT ROUND(AVG(skor), 1) FROM rating r WHERE r.id_bengkel = b.id) AS rating,
             (SELECT COUNT(*) FROM rating r WHERE r.id_bengkel = b.id) AS jml_rating
      FROM bengkel b WHERE b.status = 'Aktif'`
-  ).all();
-  const layanan = db.prepare('SELECT nama_servis, harga FROM jenis_servis WHERE id_bengkel = ? AND aktif = 1 ORDER BY harga');
-  return rows
+  );
+  const terdekat = rows
     .map((b) => ({ ...b, jarak_km: round1(haversine(lat, lng, b.lat, b.lng)) }))
     .filter((b) => b.jarak_km <= radius)
     .sort((a, b) => a.jarak_km - b.jarak_km)
-    .slice(0, KONTEKS_BENGKEL)
-    .map((b) => ({ ...b, layanan: layanan.all(b.id).slice(0, KONTEKS_LAYANAN) }));
+    .slice(0, KONTEKS_BENGKEL);
+  const out = [];
+  for (const b of terdekat) {
+    const layanan = await db.all('SELECT nama_servis, harga FROM jenis_servis WHERE id_bengkel = ? AND aktif = 1 ORDER BY harga', [b.id]);
+    out.push({ ...b, layanan: layanan.slice(0, KONTEKS_LAYANAN) });
+  }
+  return out;
 }
 
 // Ringkasan booking milik user; hanya miliknya sendiri, tidak pernah milik orang lain.
-function bookingMilik(user, limit = 5) {
-  const rows = db.prepare(
+async function bookingMilik(user, limit = 5) {
+  return db.all(
     `SELECT bk.id, bk.status, bk.tanggal_booking, bk.keluhan,
             b.nama AS bengkel_nama,
             k.merk AS kendaraan_merk, k.no_polisi,
@@ -54,20 +58,20 @@ function bookingMilik(user, limit = 5) {
      LEFT JOIN invoice i ON i.id_booking = bk.id
      LEFT JOIN pengecekan p ON p.id_booking = bk.id
      WHERE bk.id_customer = ?
-     ORDER BY bk.id DESC LIMIT ?`
-  ).all(user.id, limit);
-  return rows;
+     ORDER BY bk.id DESC LIMIT ?`,
+    [user.id, limit]
+  );
 }
 
 function rupiah(n) { return 'Rp ' + Number(n || 0).toLocaleString('id-ID'); }
 
 // Konteks dalam bentuk teks ringkas: lebih murah token dan lebih mudah dipatuhi model.
-function susunKonteks(req, keluhan) {
+async function susunKonteks(req, keluhan) {
   const lat = num(req.body?.lat, -90, 90);
   const lng = num(req.body?.lng, -180, 180);
   const bagian = [];
 
-  const bengkel = bengkelTerdekat(lat, lng);
+  const bengkel = await bengkelTerdekat(lat, lng);
   if (bengkel.length) {
     bagian.push('BENGKEL AKTIF TERDEKAT (urut dari yang paling dekat):');
     bengkel.forEach((b, i) => {
@@ -83,7 +87,7 @@ function susunKonteks(req, keluhan) {
   }
 
   if (req.user.role === 'customer') {
-    const books = bookingMilik(req.user);
+    const books = await bookingMilik(req.user);
     if (books.length) {
       bagian.push('\nBOOKING MILIK USER INI (paling baru):');
       books.forEach((b) => {
@@ -131,7 +135,7 @@ router.post('/chat', batasChat, async (req, res) => {
     .map((m) => ({ role: m.role, content: String(m.isi).slice(0, MAX_CHARS) }));
 
   const keluhan = str(req.body?.keluhan, { max: 200 });
-  const konteks = susunKonteks(req, keluhan);
+  const konteks = await susunKonteks(req, keluhan);
 
   const messages = [
     { role: 'system', content: ATURAN },

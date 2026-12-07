@@ -1,4 +1,21 @@
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: bengkelku-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bengkelku}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bengkelku}
+      POSTGRES_DB: ${POSTGRES_DB:-bengkelku}
+    volumes:
+      # Data PostgreSQL persisten: tidak hilang saat container di-restart/di-update.
+      - bengkelku-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-bengkelku} -d ${POSTGRES_DB:-bengkelku}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   app:
     build: .
     image: bengkelku:latest
@@ -6,6 +23,9 @@ services:
     restart: unless-stopped
     # init: PID 1 kecil yang meneruskan sinyal berhenti dan membersihkan proses anak.
     init: true
+    depends_on:
+      db:
+        condition: service_healthy
     ports:
       - "${PORT:-3000}:3000"
     environment:
@@ -13,7 +33,8 @@ services:
       # JWT_SECRET tidak boleh kosong dan cookie sesi dikirim dengan flag Secure.
       NODE_ENV: production
       PORT: 3000
-      DB_PATH: /data/bengkelku.db
+      # Nama host "db" adalah nama service PostgreSQL di jaringan Compose.
+      DATABASE_URL: postgres://${POSTGRES_USER:-bengkelku}:${POSTGRES_PASSWORD:-bengkelku}@db:5432/${POSTGRES_DB:-bengkelku}
       # Wajib. Buat di .env: node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET wajib diisi di file .env}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@bengkelku.id}
@@ -33,9 +54,6 @@ services:
       # Biarkan kosong agar mengikuti NODE_ENV (true di produksi). Isi "false" hanya untuk uji http://
       # di jaringan lokal, mis. Docker dibuka dari ponsel lewat IP LAN.
       COOKIE_SECURE: ${COOKIE_SECURE:-}
-    volumes:
-      # Data SQLite persisten: tidak hilang saat container di-restart/di-update.
-      - bengkelku-data:/data
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -49,4 +67,4 @@ services:
 #   docker compose -f docker-compose.yml up -d --build
 
 volumes:
-  bengkelku-data:
+  bengkelku-pgdata:

@@ -36,23 +36,23 @@ function readAccount(b = {}) {
   return { nama, email, password: b.password, no_hp };
 }
 
-const insertUser = db.prepare(
-  'INSERT INTO users (nama, email, password_hash, no_hp, role) VALUES (?, ?, ?, ?, ?)'
-);
-function emailTaken(email) {
-  return !!db.prepare('SELECT 1 FROM users WHERE email = ?').get(email);
+async function emailTaken(email) {
+  return !!(await db.get('SELECT 1 FROM users WHERE email = ?', [email]));
 }
 
 // Daftar: hanya Customer dan Mitra Bengkel. Mekanik dibuat oleh bengkel; Admin dibuat oleh pengembang.
-router.post('/register/customer', (req, res) => {
+router.post('/register/customer', async (req, res) => {
   const a = readAccount(req.body);
-  if (emailTaken(a.email)) throw new HttpError(409, 'Email sudah terdaftar');
-  const id = insertUser.run(a.nama, a.email, bcrypt.hashSync(a.password, 10), a.no_hp, 'customer').lastInsertRowid;
+  if (await emailTaken(a.email)) throw new HttpError(409, 'Email sudah terdaftar');
+  const id = await db.insert(
+    'INSERT INTO users (nama, email, password_hash, no_hp, role) VALUES (?, ?, ?, ?, ?)',
+    [a.nama, a.email, bcrypt.hashSync(a.password, 10), a.no_hp, 'customer']
+  );
   issueToken(res, { id });
   res.status(201).json({ ok: true });
 });
 
-router.post('/register/mitra', (req, res) => {
+router.post('/register/mitra', async (req, res) => {
   const a = readAccount(req.body);
   const bg = req.body.bengkel || {};
   const nama = need(str(bg.nama, { min: 3, max: 100 }), 'Nama bengkel wajib diisi');
@@ -61,26 +61,29 @@ router.post('/register/mitra', (req, res) => {
   const lng = need(num(bg.lng, -180, 180), 'Longitude bengkel tidak valid');
   const jenis = ['Motor', 'Mobil', 'Motor & Mobil'].includes(bg.jenis) ? bg.jenis : null;
   if (!jenis) throw bad('Pilih jenis kendaraan yang dilayani');
-  if (emailTaken(a.email)) throw new HttpError(409, 'Email sudah terdaftar');
+  if (await emailTaken(a.email)) throw new HttpError(409, 'Email sudah terdaftar');
 
-  const id = db.transaction(() => {
-    const uid = insertUser.run(a.nama, a.email, bcrypt.hashSync(a.password, 10), a.no_hp, 'mitra').lastInsertRowid;
-    db.prepare('INSERT INTO bengkel (id_pemilik, nama, alamat, lat, lng, jenis) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(uid, nama, alamat, lat, lng, jenis);
-    admins().forEach((a) => notify(a, 'Pendaftaran mitra baru', `${nama} menunggu persetujuan Anda.`, '#/admin/bengkel'));
+  const id = await db.tx(async (t) => {
+    const uid = await t.insert(
+      'INSERT INTO users (nama, email, password_hash, no_hp, role) VALUES (?, ?, ?, ?, ?)',
+      [a.nama, a.email, bcrypt.hashSync(a.password, 10), a.no_hp, 'mitra']
+    );
+    await t.run('INSERT INTO bengkel (id_pemilik, nama, alamat, lat, lng, jenis) VALUES (?, ?, ?, ?, ?, ?)',
+      [uid, nama, alamat, lat, lng, jenis]);
+    for (const adminId of await admins()) await notify(adminId, 'Pendaftaran mitra baru', `${nama} menunggu persetujuan Anda.`, '#/admin/bengkel');
     return uid;
-  })();
+  });
   issueToken(res, { id });
   res.status(201).json({ ok: true });
 });
 
-router.post('/login', loginLimiter, (req, res) => {
+router.post('/login', loginLimiter, async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const role = req.body?.role;
   if (!ROLE_LABEL[role]) throw bad('Pilih peran untuk login');
 
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  const user = await db.get('SELECT * FROM users WHERE email = ?', [email]);
   const ok = bcrypt.compareSync(password, user ? user.password_hash : DUMMY_HASH);
   if (!user || !ok) throw new HttpError(401, 'Email atau password salah');
 
@@ -89,7 +92,7 @@ router.post('/login', loginLimiter, (req, res) => {
     throw new HttpError(403, `Akun ini bukan akun ${ROLE_LABEL[role]}. Pilih peran "${ROLE_LABEL[user.role]}" untuk masuk.`);
   }
   if (user.role === 'mekanik') {
-    const m = db.prepare('SELECT aktif FROM mekanik WHERE id_user = ?').get(user.id);
+    const m = await db.get('SELECT aktif FROM mekanik WHERE id_user = ?', [user.id]);
     if (!m || !m.aktif) throw new HttpError(403, 'Akun mekanik ini dinonaktifkan oleh bengkel');
   }
   loginLimiter.clear(req);
@@ -103,14 +106,14 @@ router.post('/lupa-password', resetLimiter, async (req, res) => {
   if (!EMAIL_RE.test(email)) throw bad('Format email tidak valid');
   const out = { ok: true, message: 'Jika email terdaftar, tautan untuk mengatur ulang password telah dikirim.' };
 
-  const user = db.prepare('SELECT id, nama FROM users WHERE email = ?').get(email);
+  const user = await db.get('SELECT id, nama FROM users WHERE email = ?', [email]);
   if (user) {
     const token = crypto.randomBytes(32).toString('hex');
-    db.transaction(() => {
-      db.prepare('DELETE FROM password_reset WHERE id_user = ?').run(user.id);
-      db.prepare('INSERT INTO password_reset (id_user, token_hash, expires_at) VALUES (?, ?, ?)')
-        .run(user.id, sha256(token), Date.now() + RESET_TTL_MS);
-    })();
+    await db.tx(async (t) => {
+      await t.run('DELETE FROM password_reset WHERE id_user = ?', [user.id]);
+      await t.run('INSERT INTO password_reset (id_user, token_hash, expires_at) VALUES (?, ?, ?)',
+        [user.id, sha256(token), Date.now() + RESET_TTL_MS]);
+    });
     // Token di fragmen URL (#) agar tidak ikut terkirim ke server/log/referrer.
     const base = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
     const link = `${base}/#/reset/${token}`;
@@ -125,42 +128,42 @@ router.post('/lupa-password', resetLimiter, async (req, res) => {
   res.json(out); // respons sama baik email terdaftar maupun tidak (mencegah penebakan akun)
 });
 
-router.post('/reset-password', resetConfirmLimiter, (req, res) => {
+router.post('/reset-password', resetConfirmLimiter, async (req, res) => {
   const token = typeof req.body?.token === 'string' && /^[a-f0-9]{64}$/.test(req.body.token) ? req.body.token : null;
   const password = validPassword(req.body?.password, 'Password baru');
-  const row = token && db.prepare('SELECT * FROM password_reset WHERE token_hash = ? AND used = 0 AND expires_at > ?').get(sha256(token), Date.now());
+  const row = token && await db.get('SELECT * FROM password_reset WHERE token_hash = ? AND used = 0 AND expires_at > ?', [sha256(token), Date.now()]);
   if (!row) throw bad('Tautan reset tidak valid atau sudah kedaluwarsa. Minta tautan baru.');
-  db.transaction(() => {
-    db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?').run(bcrypt.hashSync(password, 10), row.id_user);
-    db.prepare('DELETE FROM password_reset WHERE id_user = ?').run(row.id_user);
-  })();
+  await db.tx(async (t) => {
+    await t.run('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?', [bcrypt.hashSync(password, 10), row.id_user]);
+    await t.run('DELETE FROM password_reset WHERE id_user = ?', [row.id_user]);
+  });
   res.json({ ok: true });
 });
 
 // ---- Profil & ganti password (user yang sedang login) ----
-router.put('/profile', auth, (req, res) => {
+router.put('/profile', auth, async (req, res) => {
   const nama = need(str(req.body?.nama, { min: 2, max: 100 }), 'Nama wajib diisi (2-100 karakter)');
   let no_hp = null;
   if (req.body?.no_hp) {
     no_hp = need(str(req.body.no_hp, { min: 6, max: 20 }), 'No. HP tidak valid');
     if (!/^[0-9+\-\s]+$/.test(no_hp)) throw bad('No. HP hanya boleh berisi angka');
   }
-  db.transaction(() => {
-    db.prepare('UPDATE users SET nama = ?, no_hp = ? WHERE id = ?').run(nama, no_hp, req.user.id);
-    if (req.user.role === 'mekanik') db.prepare('UPDATE mekanik SET nama = ? WHERE id_user = ?').run(nama, req.user.id);
-  })();
-  const fresh = db.prepare('SELECT id, nama, email, no_hp, role FROM users WHERE id = ?').get(req.user.id);
+  await db.tx(async (t) => {
+    await t.run('UPDATE users SET nama = ?, no_hp = ? WHERE id = ?', [nama, no_hp, req.user.id]);
+    if (req.user.role === 'mekanik') await t.run('UPDATE mekanik SET nama = ? WHERE id_user = ?', [nama, req.user.id]);
+  });
+  const fresh = await db.get('SELECT id, nama, email, no_hp, role FROM users WHERE id = ?', [req.user.id]);
   res.json({ ok: true, user: { ...fresh } });
 });
 
-router.post('/ganti-password', auth, (req, res) => {
+router.post('/ganti-password', auth, async (req, res) => {
   const lama = typeof req.body?.password_lama === 'string' ? req.body.password_lama : '';
   const baru = validPassword(req.body?.password_baru, 'Password baru');
-  const row = db.prepare('SELECT password_hash, token_version FROM users WHERE id = ?').get(req.user.id);
+  const row = await db.get('SELECT password_hash, token_version FROM users WHERE id = ?', [req.user.id]);
   if (!bcrypt.compareSync(lama, row.password_hash)) throw new HttpError(403, 'Password lama salah');
   if (baru === lama) throw bad('Password baru harus berbeda dari password lama');
   const version = row.token_version + 1;
-  db.prepare('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?').run(bcrypt.hashSync(baru, 10), version, req.user.id);
+  await db.run('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?', [bcrypt.hashSync(baru, 10), version, req.user.id]);
   issueToken(res, { id: req.user.id, token_version: version }); // sesi ini tetap login; sesi lain otomatis keluar
   res.json({ ok: true });
 });

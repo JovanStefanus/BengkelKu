@@ -1,6 +1,7 @@
 // Tes fitur: reset password, profil, kendaraan, notifikasi, sesi. Jalankan: node test/features.test.js
-const os = require('os'), path = require('path'), fs = require('fs');
-process.env.DB_PATH = path.join(os.tmpdir(), `bengkelku-feat-${Date.now()}.db`);
+const fs = require('fs');
+const path = require('path');
+if (fs.existsSync(path.join(__dirname, '..', '.env')) && process.loadEnvFile) process.loadEnvFile(path.join(__dirname, '..', '.env'));
 process.env.LOGIN_RATE_MAX = '1000';
 process.env.APP_URL = 'https://bengkelku.example';
 // Kunci nilai ini sebelum server dimuat agar `.env` lokal (mis. ADMIN_PASSWORD khusus)
@@ -11,6 +12,7 @@ process.env.NODE_ENV = 'test';
 
 const app = require('../server');
 const db = require('../src/db');
+const { reset } = require('../src/seed');
 const mailer = require('../src/mailer');
 let passed = 0, failed = 0;
 const check = (n, c, x = '') => (c ? (passed++, console.log('  ok  -', n)) : (failed++, console.log('  GAGAL -', n, x)));
@@ -27,6 +29,8 @@ function session(base) {
 }
 
 (async () => {
+  await app.locals.ready; // tunggu tabel dibuat + seed selesai
+  await reset();           // mulai dari kondisi bersih yang deterministik
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const login = async (email, role, password = 'password123') => { const s = session(base); const r = await s.post('/api/auth/login', { email, password, role }); return { s, r }; };
@@ -42,7 +46,7 @@ function session(base) {
   const req1 = await anon.post('/api/auth/lupa-password', { email: 'rina@example.com' });
   check('email terdaftar -> respons sama + token (mode demo)', req1.status === 200 && req1.data.message === unknown.data.message && /^[a-f0-9]{64}$/.test(req1.data.dev_token));
   check('email dikirim berisi tautan reset (fragmen #, APP_URL)', emails.length === 1 && emails[0].to === 'rina@example.com' && emails[0].text.includes(`https://bengkelku.example/#/reset/${req1.data.dev_token}`));
-  const tokenRow = db.prepare('SELECT * FROM password_reset').get();
+  const tokenRow = await db.get('SELECT * FROM password_reset');
   check('token disimpan sebagai hash (bukan teks asli)', tokenRow && tokenRow.token_hash !== req1.data.dev_token && tokenRow.token_hash.length === 64);
 
   check('token ngawur -> 400', (await anon.post('/api/auth/reset-password', { token: 'a'.repeat(64), password: 'passwordBaru1' })).status === 400);
@@ -54,7 +58,7 @@ function session(base) {
   check('sesi lama otomatis tidak berlaku setelah reset', (await sesiLama.get('/api/auth/me')).status === 401);
 
   const req2 = await anon.post('/api/auth/lupa-password', { email: 'sinta@example.com' });
-  db.prepare('UPDATE password_reset SET expires_at = ?').run(Date.now() - 1000);
+  await db.run('UPDATE password_reset SET expires_at = ?', [Date.now() - 1000]);
   check('token kedaluwarsa -> 400', (await anon.post('/api/auth/reset-password', { token: req2.data.dev_token, password: 'passwordBaru1' })).status === 400);
   const r3 = await anon.post('/api/auth/lupa-password', { email: 'sinta@example.com' });
   const r4 = await anon.post('/api/auth/lupa-password', { email: 'sinta@example.com' });
@@ -176,11 +180,9 @@ function session(base) {
   check('dev_token tidak dikirim ke klien', prodLike.status === 200 && prodLike.data.dev_token === undefined);
   process.env.SEED_DEMO = 'true';
 
-  // Tunggu server berhenti dan tutup koneksi SQLite sebelum menghapus file sementara
-  // (di Windows file yang masih terbuka tidak bisa dihapus -> EPERM).
+  // Tutup server dan pool koneksi PostgreSQL agar proses tes bisa keluar bersih.
   await new Promise((resolve) => server.close(resolve));
-  try { db.close(); } catch { /* sudah tertutup */ }
-  for (const f of [process.env.DB_PATH, process.env.DB_PATH + '-wal', process.env.DB_PATH + '-shm']) fs.rmSync(f, { force: true });
+  await db.end();
   console.log(`\n${passed} lulus, ${failed} gagal`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

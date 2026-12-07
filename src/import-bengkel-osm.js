@@ -236,15 +236,15 @@ function isDuplicate(row, list) {
 }
 
 (async () => {
-  seedIfEmpty();
+  await db.initDb();
+  await seedIfEmpty();
 
   const data = FILE
     ? JSON.parse(fs.readFileSync(FILE, 'utf8'))
     : SOURCE === 'overpass' ? await fetchOverpass() : await fetchPhoton();
 
   const valid = loadRows(data).sort((a, b) => a.nama.localeCompare(b.nama));
-  const taken = db.prepare('SELECT nama, lat, lng FROM bengkel').all();
-  const existingEmail = db.prepare('SELECT 1 FROM users WHERE email = ?');
+  const taken = await db.all('SELECT nama, lat, lng FROM bengkel');
 
   const rows = [];
   let duplicate = 0;
@@ -265,39 +265,43 @@ function isDuplicate(row, list) {
   }
 
   const hash = bcrypt.hashSync(DEMO_PASSWORD, 10);
-  const insUser = db.prepare('INSERT INTO users (nama, email, password_hash, role) VALUES (?, ?, ?, ?)');
-  const insBengkel = db.prepare('INSERT INTO bengkel (id_pemilik, nama, alamat, lat, lng, jenis, jam_operasional, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-  const insMekanik = db.prepare('INSERT INTO mekanik (id_user, id_bengkel, nama, spesialisasi) VALUES (?, ?, ?, ?)');
-  const insServis = db.prepare('INSERT INTO jenis_servis (id_bengkel, nama_servis, harga, estimasi_menit) VALUES (?, ?, ?, ?)');
 
   let imported = 0;
-  db.transaction(() => {
+  await db.tx(async (t) => {
     for (const r of rows) {
       const ownerEmail = `osm-${slug(r.nama)}-${r.osm}@bengkelku.local`;
-      if (existingEmail.get(ownerEmail)) continue;
+      if (await t.get('SELECT 1 FROM users WHERE email = ?', [ownerEmail])) continue;
 
-      const uid = insUser.run(`Mitra ${r.nama}`.slice(0, 100), ownerEmail, hash, 'mitra').lastInsertRowid;
-      const bid = insBengkel.run(uid, r.nama, r.alamat, r.lat, r.lng, r.jenis, r.jam, 'Aktif').lastInsertRowid;
+      const uid = await t.insert('INSERT INTO users (nama, email, password_hash, role) VALUES (?, ?, ?, ?)',
+        [`Mitra ${r.nama}`.slice(0, 100), ownerEmail, hash, 'mitra']);
+      const bid = await t.insert('INSERT INTO bengkel (id_pemilik, nama, alamat, lat, lng, jenis, jam_operasional, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        [uid, r.nama, r.alamat, r.lat, r.lng, r.jenis, r.jam, 'Aktif']);
 
       const mekEmail = `osm-mek-${slug(r.nama)}-${r.osm}@bengkelku.local`;
       let mekUserId;
-      if (existingEmail.get(mekEmail)) {
-        mekUserId = db.prepare('SELECT id FROM users WHERE email = ?').get(mekEmail).id;
+      const mekAda = await t.get('SELECT id FROM users WHERE email = ?', [mekEmail]);
+      if (mekAda) {
+        mekUserId = mekAda.id;
       } else {
-        mekUserId = insUser.run(`Mekanik ${r.nama}`.slice(0, 100), mekEmail, hash, 'mekanik').lastInsertRowid;
+        mekUserId = await t.insert('INSERT INTO users (nama, email, password_hash, role) VALUES (?, ?, ?, ?)',
+          [`Mekanik ${r.nama}`.slice(0, 100), mekEmail, hash, 'mekanik']);
       }
-      insMekanik.run(mekUserId, bid, `Mekanik ${r.nama}`.slice(0, 100), 'Servis umum');
+      await t.run('INSERT INTO mekanik (id_user, id_bengkel, nama, spesialisasi) VALUES (?, ?, ?, ?)',
+        [mekUserId, bid, `Mekanik ${r.nama}`.slice(0, 100), 'Servis umum']);
 
-      for (const [nama, harga, menit] of servicesFor(r.jenis)) insServis.run(bid, nama, harga, menit);
+      for (const [nama, harga, menit] of servicesFor(r.jenis))
+        await t.run('INSERT INTO jenis_servis (id_bengkel, nama_servis, harga, estimasi_menit) VALUES (?, ?, ?, ?)', [bid, nama, harga, menit]);
 
       imported += 1;
       console.log(`  + ${r.nama} (${r.jenis}) · ${r.alamat}`);
     }
-  })();
+  });
 
   console.log(`[osm] Selesai: ${imported} bengkel ditambahkan. Data © kontributor OpenStreetMap (ODbL).`);
   console.log('[osm] Akun mitra/mekanik baru memakai password demo: ' + DEMO_PASSWORD);
-})().catch((e) => {
+  await db.end();
+})().catch(async (e) => {
   console.error('[osm] Gagal:', e.message);
+  try { await db.end(); } catch {}
   process.exitCode = 1;
 });

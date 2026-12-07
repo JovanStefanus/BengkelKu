@@ -1,7 +1,8 @@
-// Tes integrasi API: jalankan dengan `npm test`. Memakai database sementara.
-const os = require('os'), path = require('path'), fs = require('fs');
-const tmp = path.join(os.tmpdir(), `bengkelku-test-${Date.now()}.db`);
-process.env.DB_PATH = tmp;
+// Tes integrasi API: jalankan dengan `npm test`. Memakai database PostgreSQL.
+// Set DATABASE_URL ke database uji yang boleh dikosongkan (TRUNCATE) — jangan pakai DB produksi.
+const fs = require('fs');
+const path = require('path');
+if (fs.existsSync(path.join(__dirname, '..', '.env')) && process.loadEnvFile) process.loadEnvFile(path.join(__dirname, '..', '.env'));
 process.env.LOGIN_RATE_MAX = '1000';
 // Kunci nilai ini sebelum server dimuat agar `.env` lokal (mis. ADMIN_PASSWORD khusus)
 // tidak membuat tes gagal. process.loadEnvFile tidak menimpa env yang sudah ada.
@@ -11,6 +12,7 @@ process.env.NODE_ENV = 'test';
 
 const app = require('../server');
 const db = require('../src/db');
+const { reset } = require('../src/seed');
 let passed = 0, failed = 0;
 
 function session(base) {
@@ -33,6 +35,8 @@ function check(name, cond, extra = '') {
 }
 
 (async () => {
+  await app.locals.ready; // tunggu tabel dibuat + seed selesai
+  await reset();           // mulai dari kondisi bersih yang deterministik
   const server = app.listen(0);
   const base = `http://127.0.0.1:${server.address().port}`;
   const login = async (email, role, password = 'password123') => {
@@ -168,11 +172,9 @@ function check(name, cond, extra = '') {
   console.log('Logout');
   await budi.post('/api/auth/logout');
 
-  // Tunggu server berhenti dan tutup koneksi SQLite sebelum menghapus file sementara
-  // (di Windows file yang masih terbuka tidak bisa dihapus -> EPERM).
+  // Tutup server dan pool koneksi PostgreSQL agar proses tes bisa keluar bersih.
   await new Promise((resolve) => server.close(resolve));
-  try { db.close(); } catch { /* sudah tertutup */ }
-  for (const f of [tmp, tmp + '-wal', tmp + '-shm']) fs.rmSync(f, { force: true });
+  await db.end();
   console.log(`\n${passed} lulus, ${failed} gagal`);
   process.exit(failed ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

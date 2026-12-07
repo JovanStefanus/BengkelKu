@@ -2,19 +2,22 @@
 
 Aplikasi web full-stack: pelanggan mencari bengkel dalam radius 5–10 km, booking servis, memantau progres, dan membeli sparepart di marketplace. Terdiri dari 4 peran dengan dashboard terpisah: **Customer, Mitra Bengkel, Mekanik, Admin Platform**.
 
-**Teknologi:** Node.js (≥ 22) · Express 5 · SQLite (`better-sqlite3`) · JWT di cookie `HttpOnly` · bcrypt · Nodemailer (opsional) · frontend vanilla JS (ES modules, tanpa build step) · peta Leaflet + OpenStreetMap · Docker (opsional, lihat di bawah).
+**Teknologi:** Node.js (≥ 22) · Express 5 · PostgreSQL (driver `pg`) · JWT di cookie `HttpOnly` · bcrypt · Nodemailer (opsional) · frontend vanilla JS (ES modules, tanpa build step) · peta Leaflet + OpenStreetMap · Docker (opsional, lihat di bawah).
 
 **Tampilan:** design system navy–merah–biru muda dengan kartu putih membulat. Halaman publik terdiri dari **Beranda** (hero, fitur, alur service), **Cari Bengkel** (satu filter bar + daftar hasil + peta), dan **Cek Status**. Detail tiap booking menampilkan **Tracking Service & Laporan Pengecekan** (progres, hasil pengecekan teknis, estimasi biaya, persetujuan pengerjaan). Foto contoh diambil dari Pexels dan dimuat langsung; bila gagal dimuat/offline, kartu memakai gradien fallback. Peta memakai tile © kontributor OpenStreetMap.
 
 ## Menjalankan di komputer sendiri
 
+Aplikasi memakai **PostgreSQL**. Paling mudah jalankan database lewat Docker:
+
 ```bash
+docker compose up -d db   # PostgreSQL 16 di localhost:5432 (user/password/db: bengkelku)
 npm install
-cp .env.example .env      # (Windows: copy .env.example .env)
+cp .env.example .env      # (Windows: copy .env.example .env) — isi JWT_SECRET
 npm start                 # buka http://localhost:3000
 ```
 
-Saat database masih kosong, aplikasi otomatis membuat tabel dan mengisi **data demo** (7 bengkel di sekitar Bandung, mekanik, customer, booking, sparepart).
+`DATABASE_URL` di `.env.example` sudah menunjuk ke database Docker di atas. Bila memakai PostgreSQL lain (lokal/terkelola), cukup ganti `DATABASE_URL` (dan set `PGSSL=true` bila penyedia mewajibkan SSL). Saat database masih kosong, aplikasi otomatis membuat tabel dan mengisi **data demo** (7 bengkel di sekitar Bandung, mekanik, customer, booking, sparepart).
 
 | Peran | Email | Password |
 |---|---|---|
@@ -25,7 +28,7 @@ Saat database masih kosong, aplikasi otomatis membuat tabel dan mengisi **data d
 
 Akun demo lain: `rina@example.com`, `sinta@example.com` (customer), `mitra2..mitra7@example.com`, mekanik `sari@`, `dedi@`, `bayu@`, `fajar@`, `nanda@`, `hendra@`, `yoga@` `bengkelku.id`. Semua password `password123`.
 
-`npm run reset` mengosongkan database lalu mengisi ulang. `npm test` menjalankan tes integrasi API (141 pengecekan, memakai database sementara; tes AI memakai penyedia tiruan sehingga tidak memerlukan API key).
+`npm run reset` mengosongkan database lalu mengisi ulang. `npm test` menjalankan tes integrasi API (141 pengecekan; tes AI memakai penyedia tiruan sehingga tidak memerlukan API key). Tes **memakai database PostgreSQL sungguhan dan mengosongkannya (`TRUNCATE`)**, jadi jalankan terhadap database uji — bukan database produksi. Dengan Docker: `docker compose up -d db` lalu `set DATABASE_URL=postgres://bengkelku:bengkelku@localhost:5432/bengkelku&& npm test` (PowerShell: `$env:DATABASE_URL='...'; npm test`).
 
 ### Mengaktifkan asisten AI (opsional)
 
@@ -40,8 +43,6 @@ AI_RATE_MAX=20               # pertanyaan per akun per 5 menit
 
 Bila memakai penyedia lain yang kompatibel OpenAI (OpenAI, Groq, Together, Ollama lokal), cukup ganti `AI_BASE_URL` dan `AI_MODEL`. Dengan `docker compose`, variabel ini sudah diteruskan ke container; jalankan `docker compose up -d` ulang setelah mengubah `.env`. Mengosongkan `AI_API_KEY` mematikan fitur tanpa mengubah kode.
 
-**Jika `npm install` gagal dengan error `node-gyp`:** pastikan Node.js ≥ 22 (`node -v`). Paket `better-sqlite3` sudah membawa binary siap pakai untuk Windows/macOS/Linux sehingga tidak perlu compiler; gunakan `npm install` (bukan `npm ci`) dan **jangan memakai `package-lock.json` hasil mesin lain** — hapus file itu lalu ulangi `npm install`.
-
 ### Menjalankan dengan Docker (tanpa memasang Node.js)
 
 Butuh Docker Desktop. `Dockerfile` dan `docker-compose.yml` sudah tersedia di repo ini.
@@ -52,7 +53,7 @@ docker compose up -d --build
 # buka http://localhost:3000
 ```
 
-`docker-compose.yml` menjalankan aplikasi dengan **volume bernama `bengkelku-data`** yang dipasang di `/data`, jadi database SQLite tetap tersimpan walau container di-restart atau di-update. `DB_PATH` otomatis diarahkan ke `/data/bengkelku.db`.
+`docker-compose.yml` menjalankan dua service: **`db`** (PostgreSQL 16) dan **`app`**. Data PostgreSQL disimpan di **volume bernama `bengkelku-pgdata`**, jadi tetap ada walau container di-restart atau di-update. Aplikasi terhubung lewat `DATABASE_URL` internal (`...@db:5432/...`) dan otomatis menunggu database siap (`healthcheck`) sebelum start.
 
 `docker-compose.override.yml` otomatis digabung oleh Docker Compose dan berisi **mode pengembangan**: server memakai `node --watch` dan kode di-bind mount, sehingga perubahan file di mesin Anda langsung terbaca tanpa rebuild.
 
@@ -66,7 +67,7 @@ docker compose -f docker-compose.yml up -d --build  # jalankan mode produksi saj
 
 Catatan Docker:
 - `JWT_SECRET` **wajib** diisi di `.env` (compose menolak start bila kosong). Generate: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`.
-- Image memasang dependensi dengan `npm ci` (versi persis dari `package-lock.json`), dan hanya menyalin `server.js`, `src/`, serta `public/` — jadi `test/`, `data/`, dan `.env` tidak ikut masuk image.
+- Image memasang dependensi dengan `npm ci` (versi persis dari `package-lock.json`), dan hanya menyalin `server.js`, `src/`, serta `public/` — jadi `test/`, `.env`, dan file sisa tidak ikut masuk image.
 - Akun admin memakai `ADMIN_EMAIL` / `ADMIN_PASSWORD` dari `.env`; bila dibiarkan kosong, defaultnya `admin@bengkelku.id` / `admin12345`.
 - `SMTP_URL` dan `MAIL_FROM` diteruskan ke container. Bila `SMTP_URL` kosong, aplikasi berjalan dalam mode demo: tautan reset password ditampilkan di layar, bukan dikirim lewat email.
 - `NODE_ENV` di container dipaku `production` agar perilakunya tidak berubah mengikuti isi `.env`. Karena itu cookie sesi memakai flag `Secure`, yang hanya dikirim browser lewat HTTPS. Jika menguji lewat **http://** di jaringan lokal (mis. dibuka dari ponsel dengan IP LAN), set `COOKIE_SECURE=false`; jangan dibiarkan `false` di domain publik yang sudah HTTPS.
@@ -125,7 +126,7 @@ Semua peran bisa memakai "Lupa password?" di halaman login (lewat email akun).
 
 ```
 server.js              Entry point Express (header keamanan, routing, error handler)
-src/db.js              Skema SQLite (sesuai ERD)
+src/db.js              Koneksi PostgreSQL (`pg`), helper query async, dan skema (sesuai ERD)
 src/auth.js            JWT cookie, middleware auth & requireRole
 src/seed.js            Admin awal + data demo
 src/routes/            auth, customer, booking, pesanan, mitra, mekanik, admin, notifikasi, asisten (AI)
@@ -134,8 +135,8 @@ src/ai.js              Klien AI (DeepSeek/OpenAI-compatible), key hanya di serve
 public/                Frontend (index.html, css/, js/ — satu file per peran, map.js, shared.js, pengecekan-form.js, asisten.js)
 public/vendor/leaflet/ Leaflet 1.9.4 (BSD-2) disalin lokal karena CSP hanya mengizinkan skrip dari server sendiri
 test/                  api.test.js (alur utama & hak akses), features.test.js (reset password, profil, notifikasi), asisten.test.js (AI, pakai penyedia tiruan)
-Dockerfile             Image Node 22 + SQLite (user non-root, HEALTHCHECK)
-docker-compose.yml     Menjalankan app + volume permanen untuk database
+Dockerfile             Image Node 22 (user non-root, HEALTHCHECK)
+docker-compose.yml     Menjalankan app + PostgreSQL 16 + volume permanen untuk database
 .dockerignore          Mengecualikan node_modules, data, .env dari build context
 ```
 
@@ -151,23 +152,26 @@ Daftar merk & tipe ada di `public/js/vehicle-data.js` (data statis, tanpa build 
 
 ## Deploy ke cloud
 
-Aplikasi ini satu proses Node.js yang berjalan terus (bukan fungsi serverless) dan menyimpan data di file SQLite. Karena itu ia cocok di platform yang menjalankan server biasa, dan **tidak cocok di Vercel** (penyimpanan file di sana tidak permanen, dan SQLite tidak didukung).
+Aplikasi ini satu proses Node.js yang berjalan terus (bukan fungsi serverless) dan memakai **PostgreSQL** sebagai database. Cocok di platform yang menjalankan server biasa dan menyediakan PostgreSQL terkelola.
 
 | Platform | Cocok? | Catatan (info Oktober 2026, cek ulang harga di situs masing-masing) |
 |---|---|---|
-| Render (Web Service) | Ya, tanpa ubah kode | Paket gratis tersedia, tetapi tidur setelah 15 menit tanpa trafik dan filesystem-nya sementara. Disk permanen hanya di paket berbayar |
-| Railway | Ya | Ada masa percobaan berkredit, lalu paket gratis sangat kecil atau Hobby ± $5/bulan. Mendukung volume permanen |
-| Fly.io | Ya (Dockerfile sudah ada) | Akun baru tidak punya paket gratis; bayar per pemakaian (mesin kecil beberapa dolar/bulan) |
-| Vercel | Tidak untuk versi SQLite ini | Perlu pindah ke database server (PostgreSQL/Turso) dan memecah Express jadi fungsi serverless |
+| Render (Web Service) | Ya | Paket gratis tersedia (tidur setelah 15 menit tanpa trafik). Bisa menambah PostgreSQL terkelola dari Render, lalu isi `DATABASE_URL` |
+| Railway | Ya | Masa percobaan berkredit lalu Hobby ± $5/bulan. Menyediakan service PostgreSQL |
+| Fly.io | Ya (Dockerfile sudah ada) | Bayar per pemakaian. Dukungan PostgreSQL via Fly Postgres / penyedia eksternal |
+| Vercel | Tidak | Aplikasi berjalan sebagai server terus-menerus; Vercel ditujukan untuk fungsi serverless |
+| Neon / Supabase (Postgres) | Ya | Cukup sebagai database; set `DATABASE_URL` (+ `PGSSL=true`) lalu jalankan app di Render/Railway/Fly/VPS |
 
-Repo ini sudah menyertakan `Dockerfile` dan `docker-compose.yml`, jadi platform apa pun yang bisa menjalankan container (Fly.io, Railway, Cloud Run, VPS, dll.) bisa langsung build dari repo ini. Untuk data permanen, pasang volume dan arahkan `DB_PATH` ke volume tersebut.
+Repo ini sudah menyertakan `Dockerfile` dan `docker-compose.yml` (app + PostgreSQL 16), jadi platform apa pun yang bisa menjalankan container (Fly.io, Railway, Cloud Run, VPS, dll.) bisa langsung build dari repo ini. Untuk data permanen, jalankan PostgreSQL dengan volume permanen (atau pakai penyedia terkelola) dan arahkan `DATABASE_URL` ke sana.
 
 Contoh di **Render** (Web Service dari repository GitHub):
 
 1. Push proyek ini ke GitHub (`.gitignore` sudah mengecualikan `node_modules`, `data`, `.env`).
-2. Render → *New → Web Service* → pilih repo. **Build command:** `npm install` · **Start command:** `npm start`. Versi Node diambil dari file `.node-version` (22) di repo ini.
+2. Render → *New → PostgreSQL* (catat **Internal Database URL**), lalu *New → Web Service* → pilih repo. **Build command:** `npm install` · **Start command:** `npm start`. Versi Node diambil dari file `.node-version` (22) di repo ini.
 3. Environment variables:
    - `NODE_ENV=production`
+   - `DATABASE_URL=` string koneksi PostgreSQL (dari langkah 2), mis. `postgres://user:pass@host:5432/db`
+   - `PGSSL=true` bila penyedia mewajibkan SSL
    - `JWT_SECRET=` string acak panjang: `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"` (server **menolak start** tanpa ini di production)
    - `ADMIN_PASSWORD=` password admin yang kuat
    - `SEED_DEMO=true` untuk presentasi (data contoh), `false` untuk database bersih
@@ -179,7 +183,7 @@ Contoh di **Render** (Web Service dari repository GitHub):
 
 **Soal peta & lokasi:** tile peta dimuat dari server publik OpenStreetMap, yang cocok untuk demo dan trafik kecil. Untuk trafik besar gunakan penyedia tile sendiri/berbayar (lihat kebijakan penggunaan tile OpenStreetMap). Tombol "Gunakan lokasi saya" butuh HTTPS (atau `localhost`); koordinat dikirim ke server Anda hanya saat mencari bengkel/booking.
 
-**Penting soal data:** di Render paket gratis, data di file SQLite hilang setiap restart, redeploy, atau setelah layanan tidur. Dengan `SEED_DEMO=true` data demo terisi ulang otomatis, jadi untuk presentasi aman, tetapi akun atau booking baru yang dibuat selama itu ikut hilang. Buka URL-nya beberapa menit sebelum presentasi agar layanan sudah bangun. Untuk data permanen: pasang disk/volume persisten dan set `DB_PATH` ke lokasinya (mis. `/var/data/bengkelku.db`), atau pindah ke PostgreSQL.
+**Penting soal data:** data tersimpan di PostgreSQL, jadi tetap ada selama database (mis. Render PostgreSQL / Neon / Supabase, atau container `db` dengan volume persisten) bertahan. Bila database kosong, aplikasi otomatis membuat tabel dan mengisi data demo (bila `SEED_DEMO=true`), sehingga aman untuk presentasi.
 
 ## Keamanan yang sudah diterapkan
 

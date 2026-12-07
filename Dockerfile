@@ -1,10 +1,8 @@
-# BengkelKu - Node.js 22 + Express + SQLite (better-sqlite3)
-# Debian "bookworm" (bukan Alpine) dipakai agar binary siap pakai better-sqlite3 (glibc) cocok.
+# BengkelKu - Node.js 22 + Express + PostgreSQL (driver `pg`)
 FROM node:22-bookworm-slim
 
 ENV NODE_ENV=production \
-    PORT=3000 \
-    DB_PATH=/data/bengkelku.db
+    PORT=3000
 
 WORKDIR /app
 
@@ -18,9 +16,6 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY --chown=node:node server.js ./
 COPY --chown=node:node src ./src
 COPY --chown=node:node public ./public
-
-# Folder data SQLite dibuat dan dimiliki user "node" agar volume bisa ditulis.
-RUN mkdir -p /data && chown node:node /data
 
 USER node
 
