@@ -27,6 +27,18 @@ async function pendapatanBulanan(bulan = 6) {
   return rows.map((r) => ({ bulan: r.kunci, servis: r.servis, sparepart: r.sparepart }));
 }
 
+// Booking per status menurut urutan alur kerja; status yang belum pernah dipakai tetap
+// muncul dengan nilai 0 supaya kartu ringkasan tidak berubah-ubah barisnya.
+async function bookingPerStatus() {
+  return db.all(
+    `SELECT s.status, COALESCE(b.n, 0) AS jumlah
+     FROM (VALUES ('Menunggu Verifikasi', 1), ('Diterima', 2), ('Menunggu Persetujuan', 3),
+                  ('Dikerjakan', 4), ('Selesai', 5), ('Ditolak', 6), ('Dibatalkan', 7)) AS s(status, urut)
+     LEFT JOIN (SELECT status, COUNT(*) AS n FROM booking GROUP BY status) b ON b.status = s.status
+     ORDER BY s.urut`
+  );
+}
+
 router.get('/stats', async (req, res) => {
   const one = async (sql) => (await db.get(sql)).n;
   res.json({
@@ -35,14 +47,30 @@ router.get('/stats', async (req, res) => {
     total_customer: await one("SELECT COUNT(*) AS n FROM users WHERE role = 'customer'"),
     total_mekanik: await one('SELECT COUNT(*) AS n FROM mekanik WHERE aktif = 1'),
     total_booking: await one('SELECT COUNT(*) AS n FROM booking'),
-    booking_selesai: await one("SELECT COUNT(*) AS n FROM booking WHERE status = 'Selesai'"),
+    booking_per_status: await bookingPerStatus(),
     pendapatan_servis: await one("SELECT COALESCE(SUM(total),0) AS n FROM invoice WHERE status_pembayaran = 'Lunas'"),
     pendapatan_sparepart: await one('SELECT COALESCE(SUM(total),0) AS n FROM pesanan_sparepart'),
     pendapatan_bulanan: await pendapatanBulanan(),
+    // Bengkel teraktif dihitung dari transaksi bernilai, bukan dari jumlah booking:
+    // satu booking = satu invoice lunas, satu pesanan sparepart = satu transaksi per bengkel.
     top_bengkel: await db.all(
-      `SELECT b.id, b.nama, COUNT(bk.id) AS jml_booking, (SELECT ROUND(AVG(skor),1) FROM rating r WHERE r.id_bengkel = b.id) AS rating
-       FROM bengkel b LEFT JOIN booking bk ON bk.id_bengkel = b.id WHERE b.status = 'Aktif'
-       GROUP BY b.id, b.nama ORDER BY COUNT(bk.id) DESC LIMIT 5`
+      `SELECT t.*, t.jml_servis + t.jml_pesanan AS jml_transaksi,
+              t.pendapatan_servis + t.pendapatan_sparepart AS pendapatan
+       FROM (
+         SELECT b.id, b.nama,
+                (SELECT ROUND(AVG(skor),1) FROM rating r WHERE r.id_bengkel = b.id) AS rating,
+                (SELECT COUNT(*) FROM invoice i JOIN booking bk ON bk.id = i.id_booking
+                  WHERE bk.id_bengkel = b.id AND i.status_pembayaran = 'Lunas') AS jml_servis,
+                (SELECT COUNT(DISTINCT pd.id_pesanan) FROM pesanan_detail pd
+                  WHERE pd.id_bengkel = b.id) AS jml_pesanan,
+                (SELECT COALESCE(SUM(i.total),0) FROM invoice i JOIN booking bk ON bk.id = i.id_booking
+                  WHERE bk.id_bengkel = b.id AND i.status_pembayaran = 'Lunas') AS pendapatan_servis,
+                (SELECT COALESCE(SUM(pd.subtotal),0) FROM pesanan_detail pd
+                  WHERE pd.id_bengkel = b.id) AS pendapatan_sparepart
+         FROM bengkel b WHERE b.status = 'Aktif'
+       ) t
+       WHERE t.jml_servis + t.jml_pesanan > 0
+       ORDER BY t.jml_servis + t.jml_pesanan DESC, t.id LIMIT 5`
     ),
   });
 });

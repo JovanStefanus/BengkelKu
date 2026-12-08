@@ -22,7 +22,7 @@ function brand(href, tagline = '') {
 }
 
 function themeButton(dark) {
-  return html`<button class="iconbtn" data-action="toggleTheme" aria-label="Ganti tema terang/gelap" title="Ganti tema">${dark ? '☀' : '☾'}</button>`;
+  return html`<button class="iconbtn" data-action="toggleTheme" aria-label="Ganti tema terang/gelap" title="Ganti tema">${icon(dark ? 'sun' : 'moon', 18)}</button>`;
 }
 
 function bellButton(u, page) {

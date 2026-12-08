@@ -38,8 +38,10 @@ function grafikPendapatan(rows) {
   const batang = rows.map((r, i) => {
     const cx = padL + slot * i + slot / 2;
     const x = cx - bw / 2;
+    // Track hanya untuk bulan yang berisi data: kolom pucat di bulan kosong membuat
+    // grafik terbaca seperti barcode, bukan tren.
+    if (!totals[i]) return '';
     const track = `<rect x="${x}" y="${padT}" width="${bw}" height="${plotH}" rx="4" class="track"/>`;
-    if (!totals[i]) return track;
     const hServis = (r.servis / max) * plotH;
     const hPart = (r.sparepart / max) * plotH;
     const yServis = padT + plotH - hServis;
@@ -69,13 +71,24 @@ function grafikPendapatan(rows) {
   return raw(`<svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${ket}. Nilai tertinggi ${rupiah(puncak)}." preserveAspectRatio="xMidYMid meet">${kisi}${batang}${labelPuncak}${labelBulan}</svg>`);
 }
 
+// Warna bar mengikuti makna badge status: selesai hijau, gagal merah, berjalan kuning.
+const FILL_STATUS = {
+  'Menunggu Verifikasi': 'wait', 'Menunggu Persetujuan': 'wait',
+  'Diterima': 'run', 'Dikerjakan': 'run',
+  'Selesai': 'done', 'Ditolak': 'bad', 'Dibatalkan': 'bad',
+};
+
 async function ringkasan() {
   const s = await api('/admin/stats');
   const bulanan = s.pendapatan_bulanan || [];
+  const status = s.booking_per_status || [];
   const totalRentang = bulanan.reduce((t, r) => t + r.servis + r.sparepart, 0);
   const totalJasa = bulanan.reduce((t, r) => t + r.servis, 0);
   const totalPart = bulanan.reduce((t, r) => t + r.sparepart, 0);
-  const maxBooking = Math.max(...s.top_bengkel.map((b) => b.jml_booking), 1);
+  const totalBooking = status.reduce((t, r) => t + r.jumlah, 0);
+  const selesai = status.find((r) => r.status === 'Selesai')?.jumlah || 0;
+  const maxStatus = Math.max(...status.map((r) => r.jumlah), 1);
+  const maxTrx = Math.max(...s.top_bengkel.map((b) => b.jml_transaksi), 1);
   const akhir = bulanan[bulanan.length - 1];
   const periode = akhir
     ? `${BULAN[Number(akhir.bulan.slice(5, 7)) - 1]} ${akhir.bulan.slice(0, 4)}`
@@ -118,19 +131,37 @@ async function ringkasan() {
     <div class="panel">
       <div class="chart-head">
         <div>
-          <h2>Booking terbanyak</h2>
-          <p class="muted">${angka(s.total_booking)} booking, ${angka(s.booking_selesai)} selesai</p>
+          <h2>Status booking</h2>
+          <p class="muted">${angka(totalBooking)} booking, ${angka(selesai)} selesai</p>
+        </div>
+        <a class="quiet-link" href="#/admin/transaksi">Lihat transaksi</a>
+      </div>
+      <ol class="statuslist">
+        ${status.map((r) => html`<li>
+          ${badge(r.status)}
+          <span class="sl-track"><span class="sl-fill f-${FILL_STATUS[r.status] || 'wait'}" style="width:${Math.round((r.jumlah / maxStatus) * 100)}%"></span></span>
+          <span class="sl-count">${angka(r.jumlah)}</span>
+        </li>`)}
+      </ol>
+    </div>
+
+    <div class="panel">
+      <div class="chart-head">
+        <div>
+          <h2>Bengkel teraktif</h2>
+          <p class="muted">Berdasarkan jumlah transaksi lunas dan pesanan sparepart</p>
         </div>
         <a class="quiet-link" href="#/admin/transaksi">Lihat transaksi</a>
       </div>
       <ol class="toplist">
-        ${s.top_bengkel.map((b) => html`<li>
+        ${s.top_bengkel.map((b) => html`<li title="${angka(b.jml_servis)} jasa, ${angka(b.jml_pesanan)} pesanan sparepart, ${rupiah(b.pendapatan)}">
           <span class="tl-name">${b.nama}</span>
-          <span class="tl-track"><span class="tl-fill" style="width:${Math.round((b.jml_booking / maxBooking) * 100)}%"></span></span>
-          <span class="tl-count">${angka(b.jml_booking)}</span>
+          <span class="tl-track"><span class="tl-fill" style="width:${Math.round((b.jml_transaksi / maxTrx) * 100)}%"></span></span>
+          <span class="tl-count">${angka(b.jml_transaksi)}</span>
           <span class="tl-rating">${b.rating ? html`${icon('star', 13)}${desimal(b.rating)}` : html`<span class="muted">Belum ada</span>`}</span>
         </li>`)}
       </ol>
+      ${s.top_bengkel.length ? '' : html`<p class="empty">Belum ada bengkel dengan transaksi</p>`}
     </div>`;
 }
 

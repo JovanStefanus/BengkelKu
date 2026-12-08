@@ -145,7 +145,7 @@ actions.skipContent = () => {
   if (m) { m.focus({ preventScroll: true }); m.scrollIntoView({ block: 'start' }); }
 };
 // Ganti tema tanpa memuat ulang halaman.
-actions.toggleTheme = (el) => { el.textContent = toggleTheme() === 'dark' ? '☀' : '☾'; };
+actions.toggleTheme = (el) => { el.innerHTML = toHtml(icon(toggleTheme() === 'dark' ? 'sun' : 'moon', 18)); };
 
 async function run(fn, el, e, btn) {
   if (!fn) return;
