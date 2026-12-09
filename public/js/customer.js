@@ -421,6 +421,13 @@ function tracking(b) {
   const temuanBerbiaya = cekItems.filter((i) => i.estimasi_biaya > 0);
   const jumlahBiaya = temuanBerbiaya.length;
   const biayaLabel = b.invoice_id ? 'Total tagihan' : 'Total estimasi';
+  // Rincian invoice mengikuti komposisi tagihan sebenarnya: jasa + sparepart.
+  const invoiceLines = [
+    ...b.layanan.map((l) => ({ nama: l.nama_servis, harga: l.harga })),
+    ...(b.layanan_lain ? [{ nama: b.layanan_lain, harga: 0 }] : []),
+    ...b.sparepart.map((s) => ({ nama: s.nama, qty: s.qty, harga: s.harga * s.qty })),
+  ];
+  const jumlahItem = b.invoice_id ? invoiceLines.length : jumlahBiaya;
 
   const diterima = !['Menunggu Verifikasi', 'Ditolak', 'Dibatalkan'].includes(b.status);
   // Booking lama bisa saja tidak punya laporan pengecekan, jadi teks tahap
@@ -510,7 +517,12 @@ function tracking(b) {
 
       <aside class="cost" aria-label="Rincian biaya dan persetujuan">
         <h2>Rincian biaya</h2>
-        ${cekItems.length ? html`
+        ${b.invoice_id ? html`
+          <ul class="cost-lines">
+            ${invoiceLines.map((l) => html`
+              <li><span>${l.nama}${l.qty ? ` × ${l.qty}` : ''}</span><span class="mono">${l.harga > 0 ? rupiah(l.harga) : '—'}</span></li>`)}
+          </ul>`
+          : cekItems.length ? html`
           <ul class="cost-lines">
             ${(temuanBerbiaya.length ? temuanBerbiaya : cekItems).map((it) => html`
               <li><span>${it.nama}</span><span class="mono">${it.estimasi_biaya > 0 ? rupiah(it.estimasi_biaya) : '—'}</span></li>`)}
@@ -521,7 +533,7 @@ function tracking(b) {
           </ul>`}
 
         <div class="cost-total">
-          <span>${biayaLabel}${jumlahBiaya ? ` · ${jumlahBiaya} item` : ''}</span>
+          <span>${biayaLabel}${jumlahItem ? ` · ${jumlahItem} item` : ''}</span>
           <b class="mono">${rupiah(b.invoice_id ? total : estimasi)}</b>
         </div>
         ${b.invoice_id ? html`<p class="cost-sub">Subtotal jasa &amp; sparepart ${rupiah(subtotal)}</p>` : ''}
